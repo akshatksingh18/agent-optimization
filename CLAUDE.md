@@ -3,8 +3,9 @@
 Planning repository for routing bounded coding-agent work to an economical worker while
 keeping difficult reasoning and final verification with the primary agent.
 
-**Status:** Planning only — implementation starts after a bounded prototype is requested;
-adoption requires the evaluation gates in `evaluation.md`.
+**Status:** Parked. Phase 0 showed Claude Code answers the benchmark tasks cheaply without
+delegating, and forced Haiku delegation cost more (`results.md`); no router code exists. Resume only
+if Akshat asks, starting with broad multi-file tasks added to `bench/` that show a clear saving.
 
 ## Files
 
@@ -12,6 +13,14 @@ adoption requires the evaluation gates in `evaluation.md`.
 - `idea.md` — problem, intended users, scope and proposed first milestone; read before changing scope.
 - `architecture.md` — proposed routing, worker contract and permission boundaries; read before implementation.
 - `evaluation.md` — baseline, measurements, quality checks and adoption gates; read before benchmarking.
+- `setup-plan.md` — phased setup plan, parked after phase 0 (zero-code Haiku-subagent baseline,
+  stub CLI, Gemini API worker, local-model trial, benchmark, MCP, optional hook), research findings
+  and decisions; read before resuming any phase.
+- `bench/` — synthetic benchmark: frozen tasks and answer keys (`tasks.json`), the `fixture/`
+  repository agents work on, and its Haiku `Explore` override; `bench/README.md` explains runs
+  and isolation. Read before running or changing any benchmark.
+- `results.md` — measured results only: the phase 0 runs on all 12 tasks and the local-model speed
+  trial (failed its gate; install removed); read before repeating a trial or resuming the project.
 - `sources.md` — public inspiration, evidence limits and source links; read before repeating claims.
 - `todo.md` — current implementation backlog and activation gates.
 - `.gitignore` — excludes secrets, local inputs, generated outputs and runtime artifacts.

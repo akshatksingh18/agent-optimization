@@ -1,7 +1,9 @@
 # Evaluation plan
 
-No experiments have been run for this project. Thresholds below are proposed prototype gates,
-not achieved results or claims about existing tools.
+The full three-run comparison below has not been run. The measurements so far, all in
+`results.md`, are a one-run phase 0 comparison of the primary agent alone versus Haiku delegation
+on all 12 tasks, and the local-model speed trial. Thresholds below are proposed prototype gates, not achieved results or claims
+about existing tools.
 
 ## Compare against a fair baseline
 
@@ -9,7 +11,8 @@ Use a primary agent with ordinary local search and targeted reads, not deliberat
 full-file dumps. Compare it with the same primary model plus the proposed router. Include an
 extraction-only local-search variant to learn whether a second model is needed at all.
 
-Use at least 12 synthetic or reviewed public tasks with 3 independent runs per variant. Freeze
+Use at least 12 synthetic or reviewed public tasks with 3 independent runs per variant. The
+frozen task set is `bench/tasks.json` (version 1) on the `bench/fixture/` repository. Freeze
 task definitions, source revision, primary/worker models, prompts, settings, success criteria,
 and accounting method before running. Report every run, including failures and timeouts.
 

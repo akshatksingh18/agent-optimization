@@ -37,8 +37,10 @@ full session capture, automatic commits and promises of subscription/quota savin
 ## Constraints and open decisions
 
 - The initial implementation language is undecided. Favor a small cross-platform CLI and test
-  packaging on Windows ARM64 before choosing dependencies.
-- Providers and models are undecided; use a stub first, then a configured local worker or a
+  packaging on Windows ARM64 before choosing dependencies. `setup-plan.md` proposes
+  standard-library Python 3.14; the project is parked before any code.
+- Providers and models are undecided (`setup-plan.md` proposes a Gemini API key funded by the
+  Google AI Pro credit, with a Claude Haiku subagent as the zero-code baseline); use a stub first, then a configured local worker or a
   cloud worker with synthetic/public-only inputs. Never download or start a model implicitly.
 - Prefer explicit invocation before hooks. Client support and permission semantics must be
   checked against current official documentation at implementation time.

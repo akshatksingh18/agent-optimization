@@ -3,8 +3,9 @@
 Route bounded coding-agent tasks to an economical worker, return concise evidence, and keep
 the primary agent focused on reasoning, edits and verification.
 
-**Stage: planning only.** There is no executable prototype, installed plugin, provider account
-integration or measured saving in this repository.
+**Stage: parked.** The phase 0 benchmark showed no saving from delegation, so the router is not
+being built (`bench/`, `results.md`). There is no executable
+prototype, installed plugin, provider account integration or measured saving in this repository.
 
 Repository: <https://github.com/akshatksingh18/agent-work-router> (private).
 
@@ -23,8 +24,10 @@ permission regression. A reduction in primary-model tokens alone is insufficient
 1. [Idea and scope](idea.md).
 2. [Proposed architecture](architecture.md).
 3. [Evaluation and adoption gates](evaluation.md).
-4. [Current backlog](todo.md).
-5. [Sources and claim limits](sources.md).
+4. [Setup plan](setup-plan.md) — parked after phase 0.
+5. [Current backlog](todo.md).
+6. [Measured results](results.md).
+7. [Sources and claim limits](sources.md).
 
 ## Intended first prototype
 

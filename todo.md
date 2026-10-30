@@ -1,27 +1,33 @@
 # Current backlog
 
-**Current stage:** Idea and design captured. No runtime, provider configuration, hooks or benchmarks.
+**Current stage:** Parked after phase 0. The benchmark showed no saving from delegation
+(`results.md`), so no router code is planned. No runtime, provider configuration or hooks exist.
 
-## Next transition: requested bounded prototype
+## Done
 
-- [ ] Confirm prototype implementation scope; repository creation alone does not activate it.
-- [ ] Choose a minimal cross-platform CLI language/runtime and verify Windows ARM64 packaging.
-- [ ] Define request/response schemas, dry-run output, input eligibility and exact budget defaults.
-- [ ] Implement explicit bulk-read with a deterministic stub worker and synthetic fixtures.
-- [ ] Add meaningful policy/path, minified-file, malformed-argument, timeout, injection,
-      citation and failure-path tests with Linux CI as specified in `evaluation.md`.
+- [x] Payment model: Claude subscription (comparisons measure quota and API-equivalent tokens).
+- [x] Phase 0: synthetic fixture, Haiku `Explore` override and 12 frozen tasks (`bench/`).
+- [x] Phase 0 runs: no natural delegation on any task; forced delegation 17% dearer and about
+      twice as slow at the same accuracy; only T03 hinted at a saving (`results.md`).
+- [x] Local-model speed trial on this laptop: accurate but too slow, dropped; its Ollama install
+      and model were removed (`results.md`).
+- [x] Decision: parked.
 
-## After the stub prototype
+## To resume (only if Akshat asks)
 
-- [ ] Verify a configured worker adapter on eligible inputs with a bounded cost limit.
-- [ ] Run the baseline comparison and record sanitized complete results in an indexed results file.
-- [ ] Decide whether measured savings justify continued development.
-- [ ] Add optional client hooks only after validating current official contracts, pass-through
-      permissions, bypass limits and local uninstall/rollback.
-- [ ] Evaluate staged boilerplate generation separately after bulk reading passes its gates.
-- [ ] Choose a distribution license before releasing code.
+- [ ] Add broad multi-file tasks (whole-module summaries, many-file comprehension) to `bench/`,
+      bump `tasks.json` to version 2, and run them natural versus told-to-delegate.
+- [ ] Continue to `setup-plan.md` phase 1 only if those tasks show a clear saving at equal accuracy.
+- [ ] If a live worker is needed then, confirm the Gemini API key on the AI Pro credit (check
+      eligibility on "My Benefits" first) or the paid Haiku API.
+
+## Reference: later steps if the router is ever built
+
+`setup-plan.md` phases 1–5 hold the detailed proposal: stub CLI with Linux CI, live worker with
+spending caps, full three-run comparison, MCP adapter, optional Read hook, and a distribution
+license before releasing code. None is scheduled.
 
 ## Current completion boundary
 
-The initial repository is a planning artifact. The README, idea, architecture, evaluation and
-instructions describe the same stage. No agent settings, paid services or local models are enabled.
+The repository holds the plan, the synthetic benchmark and measured results. No agent settings,
+paid services or local models are enabled.
