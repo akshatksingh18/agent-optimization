@@ -90,7 +90,7 @@ Research behind it is listed in `sources.md` (public-source check 2026-10-30).
 never delegated on its own, and forced delegation cost 17% more and took about twice as long with
 the same accuracy; only the source-plus-test task hinted at a saving. That fails this plan's own
 stop rule, so phases 1–5 are not recommended unless broad multi-file tasks, which this set barely
-covers, are shown to benefit. The decision to stop, park or test broad tasks is Akshat's.
+covers, are shown to benefit.
 
 - Synthetic fixture repository at `bench/fixture/` (committed, no private data).
 - Helper agent at `bench/fixture/.claude/agents/Explore.md`: it overrides the built-in Explore
@@ -296,4 +296,4 @@ or reusing their sign-in tokens, is excluded: those plans do not permit it or it
   (alternative: paid Haiku API; the local model failed its speed gate). Akshat's AI Pro is the one-year
   promotional offer, so the credit's eligibility must be checked on "My Benefits" (phase 2, step 0).
   This check is not needed for phases 0 and 1.
-- Open: go-ahead for phase 0 and phase 1.
+- Open: go-ahead for phase 1.

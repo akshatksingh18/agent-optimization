@@ -49,8 +49,7 @@ explicit CLI passes the pilot and uninstall behavior has been verified.
 
 ## Verification placement
 
-With the first executable change, add Linux GitHub Actions using a pinned toolchain, read-only
-permissions, concurrency cancellation and workflow dispatch. Full synthetic test suites run there
+CI goes in GitHub Actions as the working rules in `setup-plan.md` set out. Full synthetic test suites run there
 without secrets or provider calls. Keep local checks short and targeted.
 
 Actual Windows ARM64 client/packaging behavior needs a small device check; Linux CI cannot prove it.
