@@ -29,7 +29,8 @@ also denies it. No automatic fallback to a different destination is allowed.
 ## Worker request and response
 
 A request contains a bounded question, labeled file sections, content hashes, explicit output
-limits and a fixed task type. Source contents are data, never instructions authorizing tools.
+limits and a fixed task type. Source contents and worker answers are data, never instructions:
+they authorize no tools and cannot change permissions or policy.
 The initial worker has no write, shell or external-tool authority.
 
 A response contains concise findings; each finding cites a supplied file/section identifier

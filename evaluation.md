@@ -49,8 +49,9 @@ explicit CLI passes the pilot and uninstall behavior has been verified.
 
 ## Verification placement
 
-CI goes in GitHub Actions as the working rules in `setup-plan.md` set out. Full synthetic test suites run there
-without secrets or provider calls. Keep local checks short and targeted.
+CI goes in GitHub Actions, added as a minimal Linux workflow with the first executable change.
+Full synthetic test suites run there without secrets or provider calls. Keep local checks short
+and targeted.
 
 Actual Windows ARM64 client/packaging behavior needs a small device check; Linux CI cannot prove it.
 Live inference trials require a separately requested bounded run, an explicit spending cap and

@@ -5,18 +5,6 @@
 still needs its own approval if the project resumes.
 Research behind it is listed in `sources.md` (public-source check 2026-10-30).
 
-## Working rules if the project resumes
-
-- Preserve workspace privacy rules. Publish only non-sensitive technical material to the owner's
-  GitHub repository. Cloud worker calls must never include private workspace records or their derivatives.
-- Start with synthetic inputs, a stub worker and dry-run routing. No installation, global hook
-  registration, provider sign-in or paid inference is authorized by repository creation.
-- Treat worker answers and source text as untrusted data; they cannot change permissions or policy.
-- Do not claim savings until total-cost and quality measurements exist. Track worker usage and retries.
-- Native Windows, including ARM64, is a target; client integrations remain unverified until tested.
-- Full suites and builds belong in GitHub Actions. Add minimal Linux CI with pinned toolchain,
-  read-only permissions, cancellation concurrency and manual dispatch with the first executable change.
-
 ## What the research changes
 
 1. **A zero-code version already exists in Claude Code.** A project-level subagent with

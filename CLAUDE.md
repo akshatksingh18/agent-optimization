@@ -13,7 +13,7 @@ if Akshat asks, starting with broad multi-file tasks added to `bench/` that show
 - `idea.md` — problem, users, scope, first milestone; read before changing scope.
 - `architecture.md` — proposed routing, worker contract, permissions; read before implementation.
 - `evaluation.md` — baseline, measurements, quality checks, adoption gates; read before benchmarking.
-- `setup-plan.md` — resume rules, phases, research, decisions; read before resuming any phase.
+- `setup-plan.md` — phases, research, decisions; read before resuming any phase.
 - `bench/` — frozen tasks and answer keys, fixture, Haiku `Explore` override; read
   `bench/README.md` before running or changing any benchmark.
 - `results.md` — measured results only; read before repeating a trial or resuming the project.
@@ -23,7 +23,6 @@ if Akshat asks, starting with broad multi-file tasks added to `bench/` that show
 
 ## Working agreement
 
-- Rules for resumed work are in `setup-plan.md`; read them before any implementation.
 - Keep this file lean and update affected owning documents when decisions change.
 - Whenever a new working file or routed subfolder is added, add a bullet under the applicable
   `## Files` or `## Folders` index in the same change.
