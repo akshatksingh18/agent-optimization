@@ -16,7 +16,8 @@ Research behind it is listed in `sources.md` (public-source check 2026-10-30).
 2. **Claude Haiku 5.5 is the cheapest suitable worker.** $0.10 input / $0.50 output per million
    tokens for prompts up to 100,000 tokens, jumping 5x above that. Gemini 3.8 Flash is
    $0.75 / $3.75 (rising to $1.50 / $7.50 on 2027-01-01). Only Gemini 2.5 Flash-Lite is comparable
-   ($0.10 / $0.40). Gemini's free tier uses submitted content to improve Google products, so it is
+   ($0.10 / $0.40); 3.1 Flash-Lite, the cheap Gemini worker below, is $0.25 / $1.50 (checked
+   2026-11-16). Gemini's free tier uses submitted content to improve Google products, so it is
    excluded. Keep each worker prompt under about 90,000 tokens to stay below Haiku's price step.
 3. **Savings per read are real but small in dollars.** Example: a 4,000-line file is about
    40,000 tokens. Read directly by Opus 5.5 over a 30-turn session (cache write, then cache reads),
@@ -218,11 +219,9 @@ Adreno X1-45 GPU, Hexagon NPU, 16 GB shared RAM, about 267 GB free on C:.
   2. `qwen3.5:9b` (about 6.6–7.6 GB): quality ceiling, only with small inputs; tight in 16 GB
      alongside Windows and the editor.
   3. `gemma4:e4b` as a second opinion if Qwen's citations are poor.
-- **Expected speed (estimate, to be measured):** published llama.cpp numbers for a 7B model on
-  the 12-core Snapdragon X Elite are about 180 tokens per second for reading the prompt and about
-  23 for writing. This 8-core chip should be slower. A 4B model might read 16,000 tokens in about
-  a minute; a full 40,000-token file could take several minutes. So the local worker suits private
-  or medium inputs, not the large reads Gemini handles.
+- **Speed (measured, `results.md` § Local model speed trial):** `qwen3.5:4b` read a 15,212-token
+  file in 13 min 37 s at Ollama's default 4 threads (`num_thread: 8` reads about 1.8x faster). So
+  the local worker suits only small private inputs, not the large reads Gemini handles.
 - **Always set `num_ctx`** to the request's size. A context window smaller than the input can
   truncate it silently, which would produce wrong answers that look fine.
 - **Measure on this laptop:** three synthetic prompts at 4,000, 16,000 and 32,000 tokens per
@@ -245,7 +244,7 @@ subscription that figure is a comparison measure, not a bill; also note quota us
 - C: primary agent plus `awr ask` with the Gemini worker (Flash-Lite and Flash as sub-variants).
 - D: local search only (no second model).
 
-Record sanitized results in a new indexed `results.md` and apply the gates in `evaluation.md`. If B
+Record sanitized results in `results.md` and apply the gates in `evaluation.md`. If B
 passes and C is not clearly better, stop custom development and keep the subagent. If C passes,
 continue to phase 4.
 

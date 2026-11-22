@@ -38,7 +38,7 @@ These support `setup-plan.md`. Prices change; recheck before any spending decisi
   $0.10/$0.50 per million tokens up to 100,000-token prompts, $0.50/$2.50 above; Opus 5.5
   $4/$20, cache hits 0.05x input.
 - [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing) — 3.8 Flash $0.75/$3.75
-  through 2026-12-31, then $1.50/$7.50; 2.5 Flash-Lite $0.10/$0.40; free-tier content is used to
+  through 2026-12-31, then $1.50/$7.50; 2.5 Flash-Lite $0.10/$0.40; 3.1 Flash-Lite $0.25/$1.50 (checked 2026-11-16); free-tier content is used to
   improve Google products.
 - [token-save-mcp](https://github.com/Habartru/token_save_mcp) — MIT Python MCP server with
   `bulk_read`, a Read hook and OpenAI-compatible/Ollama workers; self-reported savings, no answer-
