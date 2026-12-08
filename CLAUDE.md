@@ -14,15 +14,12 @@ if Akshat asks, starting with broad multi-file tasks added to `bench/` that show
 - `architecture.md` — proposed routing, worker contract, permissions; read before implementation.
 - `evaluation.md` — baseline, measurements, quality checks, adoption gates; read before benchmarking.
 - `setup-plan.md` — phases, research, decisions; read before resuming any phase.
-- `bench/` — frozen tasks and answer keys, fixture, Haiku `Explore` override; read
-  `bench/README.md` before running or changing any benchmark.
-- `results.md` — measured results only; read before repeating a trial or resuming the project.
+- `bench/` — frozen tasks, answer keys, fixture, Haiku `Explore` override; read `bench/README.md` first.
+- `results.md` — measured results only; read before repeating a trial or resuming.
 - `sources.md` — sources and claim limits; read before repeating claims.
 - `todo.md` — resume steps and activation gates.
-- `.gitignore`, `.gitattributes` — ignored secrets, inputs, outputs and runtime files; line endings.
+- `.gitignore`, `.gitattributes` — ignores and line endings.
 
 ## Working agreement
 
-- Keep this file lean and update affected owning documents when decisions change.
-- Whenever a new working file or routed subfolder is added, add a bullet under the applicable
-  `## Files` or `## Folders` index in the same change.
+- Index each new working file or subfolder under `## Files` in the same change.
