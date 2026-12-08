@@ -1,6 +1,6 @@
 # Agent Work Router
 
-Planning repository for routing bounded coding-agent work to an economical worker while
+Parked experiment (part of `agent-optimization`) for routing bounded coding-agent work to an economical worker while
 keeping difficult reasoning and final verification with the primary agent.
 
 **Status:** Parked. Phase 0 showed Claude Code answers the benchmark tasks cheaply without
@@ -9,7 +9,7 @@ if Akshat asks, starting with broad multi-file tasks added to `bench/` that show
 
 ## Files
 
-- `README.md` — overview, reading order, repository link and boundaries.
+- `README.md` — overview, reading order and boundaries.
 - `idea.md` — problem, users, scope, first milestone; read before changing scope.
 - `architecture.md` — proposed routing, worker contract, permissions; read before implementation.
 - `evaluation.md` — baseline, measurements, quality checks, adoption gates; read before benchmarking.

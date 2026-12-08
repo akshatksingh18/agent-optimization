@@ -1,29 +1,29 @@
-# Coding Optimization — Setup
+# Agent optimization
 
-This is Akshat's research workspace for evaluating optional AI-coding workflow tools around
-Claude Code and Codex on Windows 11. It records what a tool is for, whether it is worth trying,
-and the condition that would justify adopting it. Git `origin` is the public
-<https://github.com/akshatksingh18/workflow-optimization> repository.
+Akshat's research on making AI coding agents (Claude Code, Codex) cheaper, faster and more reliable
+on Windows 11: which optional tools are worth adopting, and experiments such as routing work to a
+cheaper model. Git `origin` is the private <https://github.com/akshatksingh18/agent-optimization>.
 
-**Status:** Research/evaluation — no optional workflow tool or model gateway is currently adopted.
+**Status:** Research. No optional tool is adopted and the router is parked after phase 0; a real
+workflow bottleneck (`tools.md`, "Next evaluation") or Akshat's request reopens either.
 
 ## Files
-- `.gitignore` — local editor, environment, log, temporary, and OS-generated file exclusions.
-- `important-tools.md` — **current evaluation board.** Read it in full before making tooling
-  recommendations or setup changes. It categorizes candidates by function, records overlaps and
-  decision triggers, and replaces prior decisions in place rather than keeping research history.
-- `context-tooling-evaluation.md` — on-demand context-routing/code-retrieval research and proposed
-  WHOOP trial; read for backend/interface decisions. Retire after the pilot decision is incorporated.
+
+- `tools.md` — **current evaluation board**: candidate tools by category, decisions, adoption
+  triggers and the context-routing direction. Read in full before recommending or installing a tool.
+- `router/` — the agent work router experiment (plan, synthetic benchmark, measured results); read
+  `router/CLAUDE.md` before resuming it.
+- `.gitignore` — local editor, environment, log, temporary and OS-generated file exclusions.
 
 ## Working agreement
-- Current baseline is Claude Code + Codex + the shared `CLAUDE.md` hierarchy. Do not describe a
-  candidate as installed, configured, or adopted without confirming that state with Akshat or the
-  actual environment.
-- Add tooling only to solve an observed workflow problem. Trial one candidate per category on a
-  bounded real task, define success before installing, and record only the current decision.
-- Check privacy, token/cost impact, Windows 11 support, Claude/Codex compatibility, maintenance,
-  overlap, and rollback before recommending adoption.
-- Windows 11 is the primary OS. Where a tool assumes a Unix shell, note that WSL2 is the
-  fallback, not the default.
-- **Whenever a new file is added to this folder**, add a bullet for it under `## Files` above,
-  in the same edit, with a one-line description of what it's for.
+
+- The baseline is Claude Code + Codex + the shared `CLAUDE.md` hierarchy. Never describe a tool as
+  installed, configured or adopted without confirming that state in the actual environment.
+- Add tooling only for an observed problem: trial one candidate per category on a bounded real
+  task, define success first, and record only the current decision in `tools.md`.
+- Before recommending adoption, check privacy, token/cost impact, Windows 11 support,
+  Claude/Codex compatibility, maintenance, overlap and rollback. WSL2 is a fallback, not a default.
+- Third-party source is not kept here. Clone it fresh for a requested trial, outside this repository,
+  and run nothing from it before reviewing its installers, scripts and workflows.
+- Trials use synthetic or public code; private records never go to cloud models or gateways.
+- Index each new working file or routed subfolder under `## Files` in the same edit.
