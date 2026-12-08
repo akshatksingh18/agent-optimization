@@ -12,6 +12,8 @@ and the condition that would justify adopting it. Git `origin` is the public
 - `important-tools.md` — **current evaluation board.** Read it in full before making tooling
   recommendations or setup changes. It categorizes candidates by function, records overlaps and
   decision triggers, and replaces prior decisions in place rather than keeping research history.
+- `context-tooling-evaluation.md` — on-demand context-routing/code-retrieval research and proposed
+  WHOOP trial; read for backend/interface decisions. Retire after the pilot decision is incorporated.
 
 ## Working agreement
 - Current baseline is Claude Code + Codex + the shared `CLAUDE.md` hierarchy. Do not describe a

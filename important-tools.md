@@ -43,8 +43,11 @@ agent runtime, or generated documentation tree.
 | Manual memory files | [Memory Bank](https://github.com/hudrazine/claude-code-memory-bank) | **Do not add** | Duplicates the existing `CLAUDE.md` hierarchy and tends to create growing progress/context files. Put durable current state in the owning project files instead. |
 | Structural code memory | [memtrace](https://github.com/syncable-dev/memtrace-public) | **Watchlist** | Local code graph with Claude/Codex support and zero LLM calls for indexing, but currently private beta with proprietary/closed-source core components and telemetry/license traffic. Revisit only for a large codebase where dependency discovery or token use is demonstrably painful. |
 | Structural code memory | [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | **Personal source copy; installation/adoption deferred** | [Checkout instructions](../codebase-memory-mcp/CLAUDE.md) own provenance, the standalone private personal repository, and recovery. Its persistent code graph complements canonical project documents with dependency discovery. Trial only for recurring navigation pain on one substantial repository; verify correctness, time, tokens, peak RAM, and idle CPU rather than assuming published benchmark savings apply locally. No installer or agent integration has been run for this copy. |
+| Semantic code navigation | [Serena](https://github.com/oraios/serena) | **Evaluated candidate; not adopted** | Compare with Codebase Memory for Dart symbol/reference retrieval after canonical routing cleanup. Its reviewed Dart default is older than active WHOOP's SDK requirement; compatible configuration, Flutter resolution and Windows resource behavior must pass a bounded trial. [Context-tooling evaluation](context-tooling-evaluation.md) owns the proposed comparison and license/component distinctions. |
+| Local document retrieval | [QMD](https://github.com/tobi/qmd) | **Optional candidate; not adopted** | Consider project-scoped keyword retrieval only if explicit document/topic routes remain insufficient. Defer local embedding/reranking models until their quality benefit justifies laptop cost. [Context-tooling evaluation](context-tooling-evaluation.md) separates this from code graphs, canonical file ownership and regrowth checks. |
 | Model gateway | [OpenRouter](https://openrouter.ai/) | **Defer; not configured** | Adds value only when multi-provider access or measured API cost justifies another account, key, billing path, and data processor. It is not the permanent gateway. |
 | Local model proxy/router | [LiteLLM](https://github.com/BerriAI/litellm) | **Defer** | Useful after multiple providers are actively used and manual routing is a real problem. It adds operational complexity without value in the current baseline. |
+| Coding-agent model gateway | [Free Claude Code](https://github.com/Alishahryar1/free-claude-code) | **Local source checkout; installation/adoption deferred** | Source is in `../free-claude-code/`; no installer, runtime, or integration has been run. Connects existing agents to alternate cloud or local models; it does not provide free Anthropic models. Trial only for a measured cost/quota bottleneck after reviewing safety changes and rollback, using public/sample code or a strictly local model route consistent with the root privacy policy. |
 | Alternate agent runtime | [Goose](https://github.com/block/goose) | **Parked** | Overlaps Claude Code and Codex. Revisit only for a specific provider-neutral or extension use case that neither current agent can handle. |
 | Alternate terminal agent/UI | [Pi](https://github.com/badlogic/pi-mono) / [Pi setup](https://github.com/abhinand5/pi-setup) | **Parked** | A different interface is not a workflow improvement by itself. Revisit only if its minimal CLI or cost display solves a concrete daily friction. |
 | Always-on autonomous agent | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | **Separate future project** | Do not fold it into the normal coding workflow. Consider it only when an actual always-on automation has a defined owner, security boundary, budget, and hosting plan. |
@@ -84,6 +87,33 @@ Do not optimize routing before there is usage data. If API spend or provider ava
 becomes a problem, first compare a short manual trial through OpenRouter with the normal Claude
 Code/Codex result. Add LiteLLM only if managing multiple active providers becomes recurring work.
 Every generated change still requires diff review and appropriate tests, regardless of model.
+
+Free Claude Code is a possible alternative gateway, not an additional layer to adopt alongside
+another router by default. Its [local checkout instructions](../free-claude-code/CLAUDE.md) own
+source provenance and verified setup state; downloading the source is not adoption or installation.
+Its README documents native Windows installation, several agent
+clients, local-model backends, and automatic provider fallback. Free-tier limits remain controlled
+by each provider; the advertised aggregate token count is not a guaranteed quota for a selected
+model. A local proxy with a cloud backend still forwards agent context to that backend, and
+automatic fallback can send the request to additional configured providers. Private workspace
+records must not be routed through those cloud backends under the root data-egress policy.
+
+Source review verified on 2026-10-13: the current
+[Claude environment policy](https://github.com/Alishahryar1/free-claude-code/blob/main/src/free_claude_code/harnesses/claude.py)
+sets `CLAUDE_CODE_AUTO_MODE_SERVER=0` and `DISABLE_AUTOUPDATER=1`; the
+[Desktop integration](https://github.com/Alishahryar1/free-claude-code/blob/main/src/free_claude_code/harnesses/claude_desktop_integration.py)
+defaults `coworkEgressAllowedHosts` to `["*"]` when unset. These are material integration
+tradeoffs, not evidence of malware. The current
+[Windows uninstaller](https://github.com/Alishahryar1/free-claude-code/blob/main/scripts/uninstall.ps1)
+removes FCC without invoking editor/app disconnect routines, consistent with the outstanding
+cleanup concern in [issue #2002](https://github.com/Alishahryar1/free-claude-code/issues/2002).
+That issue also reports logging concerns, but the current
+[logging configuration](https://github.com/Alishahryar1/free-claude-code/blob/main/src/free_claude_code/config/logging_config.py)
+already sets `diagnose=False`; do not repeat that older variable-dump finding as unfixed.
+This is a targeted README/source/issue review, not a full security audit or a measured coding-quality
+comparison. Adoption requires a bounded trial showing lower cost without unacceptable task-quality,
+privacy, permission, or cleanup regressions; any future trial must review a pinned version and
+back up affected client settings before installation.
 
 ## Next evaluation
 
