@@ -39,7 +39,7 @@ agent runtime, or generated documentation tree.
 
 | Category | Candidate | Status | Current decision and adoption trigger |
 |---|---|---|---|
-| Development methodology | [Superpowers](https://github.com/obra/superpowers) | **Best first trial, not installed** | MIT skills plugin (brainstorm, plan, git worktrees, TDD, subagent-driven development with review, branch finishing), now listed in both the official Claude Code and Codex plugin marketplaces; installed separately per agent. It can run plans autonomously for hours. Its optional visual companion loads a logo from the vendor's site unless `SUPERPOWERS_DISABLE_TELEMETRY` or Claude Code's non-essential-traffic opt-out is set. Trial on one active feature only when a project reaches sustained implementation; keep it only if the added ceremony prevents real rework. |
+| Development methodology | [Superpowers](https://github.com/obra/superpowers) | **Tested; not adopted** | MIT skills plugin (brainstorm, plan, git worktrees, TDD, subagent-driven development with review, branch finishing), now listed in both the official Claude Code and Codex plugin marketplaces; installed separately per agent. It can run plans autonomously for hours. Its optional visual companion loads a logo from the vendor's site unless `SUPERPOWERS_DISABLE_TELEMETRY` or Claude Code's non-essential-traffic opt-out is set. Trial (`superpowers-trial.md`): on a specified 300-line feature run unattended, plain Claude Code and Claude Code with Superpowers both passed all 43 hidden tests at the same cost (about $0.27) and time (about 90 s), and Superpowers never invoked its skills. Revisit only for repeated rework on a large build, run interactively. |
 | Codebase orientation | [lore-map](https://github.com/srihari7070/lore-map) | **Defer; inactive** | Visual architecture map and scoped prompts, Claude-oriented; no commits since June 2026. Revisit only if it is maintained again and a large unfamiliar codebase needs a visual map. |
 | Generated repository docs | [OpenWiki](https://github.com/langchain-ai/openwiki) | **Defer** | Supports Claude Code and Codex integrations and Windows installation. Use only when an active repository is large enough that maintained architectural documentation saves more than its generated-file and update cost. Do not use alongside another generated wiki without choosing one owner. |
 | Automatic session memory | [claude-mem](https://github.com/thedotmack/claude-mem) | **Not recommended by default** | Supports many agents, including Codex, but captures, AI-compresses and re-injects session history through a local service. That conflicts with the preference for compact current-state documentation unless repeated cross-session context loss becomes a measured problem. |
@@ -61,10 +61,10 @@ agent runtime, or generated documentation tree.
 
 ### Methodology
 
-Methodology tools change how work is planned, tested, reviewed, and completed. If Superpowers is
-trialled, install/enable the supported version separately in both agents and check that it does not
-override project-specific `CLAUDE.md` instructions. Its value must come from fewer mistakes, not
-from producing more planning files.
+Methodology tools change how work is planned, tested, reviewed, and completed. A retrial of Superpowers
+must load it in both agents, check that it does not override project-specific `CLAUDE.md`
+instructions, and invoke its skills explicitly: loaded passively in an unattended run, it changed
+nothing. Its value must come from fewer mistakes, not from producing more planning files.
 
 ### Codebase orientation and generated documentation
 
@@ -130,7 +130,8 @@ system. The router experiment (`router/`) tested delegation, a different lever f
 
 There is no installation backlog. The next move depends on the first real bottleneck:
 
-- Sustained coding work with preventable rework → trial Superpowers on one feature.
+- Repeated rework on a large build → retrial Superpowers interactively on that build
+  (`superpowers-trial.md`).
 - Measured navigation waste on a much larger repository → retest Codebase Memory there
   (`code-nav-trial.md`); OpenWiki only if the gap is explanation.
 - Verified context/token waste across sessions → measure the existing baseline first; only then

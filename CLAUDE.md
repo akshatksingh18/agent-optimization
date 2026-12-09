@@ -4,8 +4,8 @@ Akshat's research on making AI coding agents (Claude Code, Codex) cheaper, faste
 on Windows 11: which optional tools are worth adopting, and experiments such as routing work to a
 cheaper model. Git `origin` is the private <https://github.com/akshatksingh18/agent-optimization>.
 
-**Status:** Research. No optional tool is adopted: the Serena versus Codebase Memory trial found no
-meaningful saving over plain Claude Code (`code-nav-trial.md`), and the router is parked after phase 0. A Superpowers trial is running (`superpowers-trial.md`).
+**Status:** Research. No optional tool is adopted: the code-navigation and Superpowers trials found
+no gain over plain Claude Code, and the router is parked after phase 0.
 
 ## Files
 
@@ -13,7 +13,7 @@ meaningful saving over plain Claude Code (`code-nav-trial.md`), and the router i
   triggers and the context-routing direction. Read in full before recommending or installing a tool.
 - `code-nav-trial.md` — finished Serena versus Codebase Memory trial: method, gates, results and
   decision; `code-nav-trial/tasks.json` holds its frozen questions and answer keys.
-- `superpowers-trial.md` — running Superpowers trial: task, arms, success measure and results;
+- `superpowers-trial.md` — finished Superpowers trial: task, arms, success measure and results;
   `superpowers-trial/` holds the task spec and the hidden acceptance tests.
 - `router/` — the agent work router experiment (plan, synthetic benchmark, measured results); read
   `router/CLAUDE.md` before resuming it.

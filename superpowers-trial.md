@@ -1,7 +1,8 @@
 # Superpowers trial
 
-**State: running.** Akshat asked for it after the code-navigation trial. Results replace the
-"Results" section in place; the decision goes to `tools.md`.
+**State: done. Superpowers is not kept.** Both arms delivered the feature perfectly, so there were
+no defects for Superpowers to prevent, and in unattended runs it never invoked its own workflow.
+The decision is recorded in `tools.md`.
 
 ## Question
 
@@ -58,4 +59,35 @@ Also recorded: own tests written and passing, lines of code, planning files prod
 
 ## Results
 
-Not run yet.
+Four runs on 2026-12-09, all finished in one invocation with no intervention. Two runs first hit the
+subscription usage limit after a few seconds; they were discarded and rerun in full after the reset.
+
+| Run | Hidden tests | Own tests | Source / test lines | Cost | Wall time | Turns |
+| --- | --- | --- | --- | --- | --- | --- |
+| A1 baseline | 43/43 | 17 pass | 280 / 195 | $0.28 | 94 s | 15 |
+| A2 baseline | 43/43 | 18 pass | 278 / 205 | $0.28 | 89 s | 15 |
+| S1 Superpowers | 43/43 | 14 pass, 1 skipped | 277 / 180 | $0.30 | 98 s | 15 |
+| S2 Superpowers | 43/43 | 18 pass | 262 / 209 | $0.24 | 79 s | 15 |
+
+Against the success measure:
+
+1. **Fewer defects: fails.** The baseline averaged zero hidden-test failures, below the one-failure
+   floor, so there was no room for Superpowers to improve quality.
+2. **Cost and speed: pass.** Median $0.27 versus $0.28 and 88 s versus 92 s, the same within noise.
+3. **Unattended: pass** for both arms (no interventions).
+4. **Respects the project: pass** for both arms (standard library only, the stated test command,
+   one commit, no files outside the run's repository).
+
+Every run used the same tool sequence (one `Read`, one `Glob`, four `Bash`, eight `Write`).
+Superpowers loaded each time (its session hook injected the `using-superpowers` skill and 15
+`superpowers:*` skills were listed), but neither run called a skill or wrote a plan, worktree or
+review file. It changed nothing.
+
+## Limits
+
+This tests Superpowers the way it would run here unattended: one prompt, a precise spec, a task of
+about 300 lines. It does not test its intended interactive loop (brainstorm, written plan,
+subagent-driven execution with review) on a large multi-day build, where a plain agent is more
+likely to drift. Revisit only if a real build shows repeated rework that a written plan and
+per-task review would have caught; then trial it interactively on that build, invoking its skills
+explicitly.
