@@ -45,8 +45,8 @@ agent runtime, or generated documentation tree.
 | Automatic session memory | [claude-mem](https://github.com/thedotmack/claude-mem) | **Not recommended by default** | Supports many agents, including Codex, but captures, AI-compresses and re-injects session history through a local service. That conflicts with the preference for compact current-state documentation unless repeated cross-session context loss becomes a measured problem. |
 | Manual memory files | [Memory Bank](https://github.com/hudrazine/claude-code-memory-bank) | **Do not add** | Duplicates the existing `CLAUDE.md` hierarchy and tends to create growing progress/context files. Put durable current state in the owning project files instead. |
 | Structural code memory | [memtrace](https://github.com/syncable-dev/memtrace-public) | **Watchlist** | Local code graph with Claude/Codex support and zero LLM calls for indexing, but still private beta (waitlist) under a proprietary EULA with a closed-source indexer and database; sends license validation, aggregate graph counts and opt-out crash telemetry. Revisit only if it opens up and a large codebase shows dependency-discovery pain that the open candidates below do not fix. |
-| Structural code memory | [Codebase Memory](https://github.com/DeusData/codebase-memory-mcp) | **In trial (`code-nav-trial.md`); not adopted** | MIT native binary with a persistent local code graph, BM25 and bundled-embedding search, and 17 MCP tools; releases ship a native Windows ARM64 build (unsigned, so SmartScreen warns; verify `checksums.txt`). States it collects no telemetry and makes no network requests of its own; one shared background daemon serves all clients. Its installer writes a global Codex `AGENTS.md` pointer, `~/.agents/skills` and hooks, which the workspace forbids, so a trial registers the MCP server by hand. Published savings (10x fewer tokens across 31 repositories) are the authors' own; measure locally. A private snapshot stays on GitHub (`akshatksingh18/codebase-memory-mcp`); clone upstream fresh for a trial. |
-| Semantic code navigation | [Serena](https://github.com/oraios/serena) | **In trial (`code-nav-trial.md`); not adopted** | Language-server symbol retrieval and editing over MCP for Claude Code and Codex (40+ languages), installed with `uv tool install -p 3.13 serena-agent`; the project warns against marketplace installs. Application GPL-3.0-or-later (fine for personal use). Needs per-language servers and a running process per session. Comparison with Codebase Memory is running in `code-nav-trial.md`; see [Context routing](#context-routing). |
+| Structural code memory | [Codebase Memory](https://github.com/DeusData/codebase-memory-mcp) | **Tested; not adopted** | Trial on Akshat's own app (`code-nav-trial.md`): as accurate as plain Claude Code but only 10% cheaper at the median (bar: 25%) and 13% slower; it passed install (native ARM64), index (8 s) and idle (under 200 MB) gates. Retest first if a much larger repository shows navigation waste. MIT native binary with a persistent local code graph, BM25 and bundled-embedding search, and 17 MCP tools; releases ship a native Windows ARM64 build (unsigned, so SmartScreen warns; verify `checksums.txt`). States it collects no telemetry and makes no network requests of its own; one shared background daemon serves all clients. Its installer writes a global Codex `AGENTS.md` pointer, `~/.agents/skills` and hooks, which the workspace forbids, so a trial registers the MCP server by hand. Published savings (10x fewer tokens across 31 repositories) did not reproduce on a 64,000-line repository. A private snapshot stays on GitHub (`akshatksingh18/codebase-memory-mcp`); clone upstream fresh for a trial. |
+| Semantic code navigation | [Serena](https://github.com/oraios/serena) | **Tested; not adopted** | Trial (`code-nav-trial.md`): no saving and about 50% slower; does not install as shipped on Windows ARM64 (pins a `cryptography` version with no ARM64 wheel); about 1 GB idle (rust-analyzer and Node), 3.5 GB while indexing; v2 defaults to a `serena_repl` tool that runs arbitrary Python. Language-server symbol retrieval and editing over MCP for Claude Code and Codex (40+ languages), installed with `uv tool install -p 3.13 serena-agent`; the project warns against marketplace installs. Application GPL-3.0-or-later (fine for personal use). Needs per-language servers and a running process per session. |
 | Local document retrieval | [QMD](https://github.com/tobi/qmd) | **Optional candidate; not adopted** | Node/Bun CLI and MCP server combining BM25, local embeddings and local GGUF re-ranking. Consider project-scoped keyword retrieval only if explicit document/topic routes remain insufficient; defer the local models until their quality benefit justifies laptop cost. See [Context routing](#context-routing). |
 | Model gateway | [OpenRouter](https://openrouter.ai/) | **Defer; not configured** | Passes provider prices through without markup but takes 5.5% (minimum $0.80) on card credit purchases; zero-data-retention routing can be enforced per request or per model group. Adds value only when multi-provider access or measured API cost justifies another account, key, billing path, and data processor. It is not the permanent gateway. |
 | Local model proxy/router | [LiteLLM](https://github.com/BerriAI/litellm) | **Do not adopt by default** | Two malicious PyPI releases in 2026 (1.82.7–1.82.8 in March, via a poisoned CI action that leaked the publishing token; 1.107.0 in October, [issue #47826](https://github.com/BerriAI/litellm/issues/47826)) and a run of proxy security advisories since. If multi-provider routing is ever needed, try OpenRouter manually first; any later LiteLLM use pins an exact, verified version. |
@@ -70,8 +70,8 @@ from producing more planning files.
 
 Two different needs, not interchangeable:
 
-- **Finding code** (symbols, callers, dependencies): Codebase Memory, Serena, memtrace. Compare
-  the two open ones first; see [Context routing](#context-routing).
+- **Finding code** (symbols, callers, dependencies): Codebase Memory, Serena, memtrace. The two
+  open ones were tested and gave no meaningful saving over Grep and Read (`code-nav-trial.md`).
 - **Explaining a codebase** (maintained architecture docs or a visual map): OpenWiki, lore-map.
 
 Choose at most one per need, based on the observed problem. For a small repository, normal search
@@ -118,9 +118,10 @@ before installation.
 
 ## Context routing
 
-For reading less context per task: keep canonical files and topic routes first. If code
-questions still cost too much, compare Serena with Codebase Memory on one real repository and keep
-the simpler one that answers correctly; add QMD only for document-discovery gaps it leaves. Build a
+For reading less context per task: keep canonical files and topic routes first. Claude Code's own
+Grep and short Reads already answer code questions cheaply: the Serena versus Codebase Memory trial
+(`code-nav-trial.md`) found no meaningful saving on a 64,000-line repository. Add QMD only for a
+measured document-discovery gap. Build a
 small route/show/check CLI only for a gap those leave, and expose it through MCP only if a
 cross-agent trial justifies it. No custom graph UI, generated wiki, transcript memory or new memory
 system. The router experiment (`router/`) tested delegation, a different lever for the same cost.
@@ -130,8 +131,8 @@ system. The router experiment (`router/`) tested delegation, a different lever f
 There is no installation backlog. The next move depends on the first real bottleneck:
 
 - Sustained coding work with preventable rework → trial Superpowers on one feature.
-- Code navigation or lookup cost on a substantial repository → compare Serena with Codebase
-  Memory on it ([Context routing](#context-routing)); OpenWiki only if the gap is explanation.
+- Measured navigation waste on a much larger repository → retest Codebase Memory there
+  (`code-nav-trial.md`); OpenWiki only if the gap is explanation.
 - Verified context/token waste across sessions → measure the existing baseline first; only then
   reconsider automatic or structural memory.
 - Broad multi-file reading cost → resume `router/` with its broad-task benchmark (`router/todo.md`).
