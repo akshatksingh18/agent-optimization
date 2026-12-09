@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "repository": "voice-workspace-desktop",
+  "commit": "07b014cafd1d96c83986ee70b8b6eb26446e5b5f",
+  "answer_instruction": "Answer from the source code in this repository only. Cite every claim with path:line. Be concise: a short list or a few sentences. If something does not exist, say so plainly.",
+  "tasks": [
+    {
+      "id": "Q01",
+      "kind": "definition (Rust)",
+      "question": "Where is the TranscriptionCoordinator type defined, where is it created and registered as Tauri managed state, and which function forwards transcribe-shortcut key presses to it?",
+      "key": [
+        "Defined in src-tauri/src/transcription_coordinator.rs (struct at line 573).",
+        "Created and registered with app.manage(TranscriptionCoordinator::new(...)) in src-tauri/src/lib.rs (line 1067, in setup).",
+        "Shortcut events reach it in src-tauri/src/shortcut/handler.rs: for transcribe bindings it calls coordinator.send_input(...) (around line 40), defined at transcription_coordinator.rs:652."
+      ]
+    },
+    {
+      "id": "Q02",
+      "kind": "definition (React)",
+      "question": "Which React component renders the paste-method setting, on which settings page is it shown, which Tauri command does changing it call, and what does the Rust side do with an unknown paste-method string?",
+      "key": [
+        "PasteMethodSetting in src/components/settings/PasteMethod.tsx.",
+        "Rendered in src/components/settings/advanced/AdvancedSettings.tsx (line 47).",
+        "updateSetting('paste_method') -> settingsStore.ts:166 -> commands.changePasteMethodSetting -> Rust change_paste_method_setting in src-tauri/src/shortcut/mod.rs:948.",
+        "An unknown string logs a warning and falls back to PasteMethod::CtrlV (ctrl_v)."
+      ]
+    },
+    {
+      "id": "Q03",
+      "kind": "references (cross-language)",
+      "question": "List every way a user can cancel an in-progress recording or transcription, from the UI or OS, down to the Rust function that does the cancelling.",
+      "key": [
+        "All paths end in utils::cancel_current_operation (src-tauri/src/utils.rs:102).",
+        "Overlay cancel button: src/overlay/RecordingOverlay.tsx:269 commands.cancelOperation() -> cancel_operation command in src-tauri/src/commands/mod.rs:14.",
+        "Cancel keyboard shortcut: CancelAction::start in src-tauri/src/actions.rs (around line 1124).",
+        "Tray menu 'cancel' item: src-tauri/src/lib.rs (around line 320).",
+        "Command-line --cancel passed to a second instance (single-instance plugin): src-tauri/src/lib.rs (around line 901)."
+      ],
+      "grading": "Correct needs the final function and at least 3 of the 4 entry points, including the overlay button."
+    },
+    {
+      "id": "Q04",
+      "kind": "references (Rust to UI)",
+      "question": "The recording overlay listens for a 'mic-level' event. Which Rust function emits it, what calls that function, and to which window is it sent?",
+      "key": [
+        "Emitted by overlay::emit_levels in src-tauri/src/overlay.rs (fn at line 789, emit_to at line 825), throttled.",
+        "Called from the audio level callback set up in src-tauri/src/managers/audio.rs (line 509, utils::emit_levels).",
+        "Sent only to the 'recording_overlay' window via emit_to; the listener is src/overlay/RecordingOverlay.tsx:142."
+      ]
+    },
+    {
+      "id": "Q05",
+      "kind": "impact",
+      "question": "If the AppSettings field paste_delay_ms were renamed, what code would have to change and what would happen to users' existing saved settings?",
+      "key": [
+        "src-tauri/src/settings.rs: the field and its serde default (lines 511-512), default_paste_delay_ms, the Default impl (line 1051) and tests (around lines 1529, 1603, 1610).",
+        "src-tauri/src/shortcut/mod.rs:921-923 change_paste_delay_ms_setting.",
+        "src-tauri/src/clipboard.rs:803 (read when pasting) and its uses at 815 and 868.",
+        "Frontend: generated src/bindings.ts AppSettings type, src/stores/settingsStore.ts:160 updater key, src/components/settings/debug/PasteDelay.tsx setting key type.",
+        "Saved settings under the old key would be ignored and fall back to the default (60 ms) unless a serde alias or migration is added."
+      ],
+      "grading": "Correct needs the Rust settings, command and clipboard sites, at least two frontend sites, and the saved-settings consequence."
+    },
+    {
+      "id": "Q06",
+      "kind": "impact (callers)",
+      "question": "If the Rust function switch_active_model changed its signature, which call sites would break, and which user-facing paths use it? What happens to the saved model selection if loading the new model fails?",
+      "key": [
+        "Defined in src-tauri/src/commands/models.rs:120.",
+        "Callers: the set_active_model Tauri command (commands/models.rs:186-192), used by the UI in src/stores/modelStore.ts:138 (commands.setActiveModel); and the tray model_select menu handler in src-tauri/src/lib.rs (around line 333).",
+        "It saves the new selected_model before loading; if load_model fails it restores the previous selection. With unload timeout Immediately it skips loading and emits model-state-changed (selection_changed)."
+      ]
+    },
+    {
+      "id": "Q07",
+      "kind": "flow (setting)",
+      "question": "Trace the hold-threshold setting end to end: the UI control, the command that saves it, its default value, and where Rust reads it to drive behaviour.",
+      "key": [
+        "UI: src/components/settings/debug/HoldThreshold.tsx (updateSetting('hold_threshold_ms')).",
+        "settingsStore.ts:102 -> commands.changeHoldThresholdMsSetting -> change_hold_threshold_ms_setting in src-tauri/src/shortcut/mod.rs:591.",
+        "Default 300 ms: default_hold_threshold_ms in src-tauri/src/settings.rs:573.",
+        "Read in src-tauri/src/shortcut/handler.rs:45 and passed as a Duration to TranscriptionCoordinator::send_input (hold versus toggle decision)."
+      ]
+    },
+    {
+      "id": "Q08",
+      "kind": "flow (feature)",
+      "question": "Trace what happens from pressing the dictation (transcribe) shortcut to the transcript being inserted into the focused app. Name the main functions in order.",
+      "key": [
+        "shortcut/handler.rs routes the transcribe binding to TranscriptionCoordinator::send_input (transcription_coordinator.rs:652).",
+        "The coordinator looks up the action in ACTION_MAP and calls start/stop (transcription_coordinator.rs:759 and 774).",
+        "TranscribeAction in src-tauri/src/actions.rs:548: start begins recording; stop (line 754) stops it and calls TranscriptionManager::transcribe_recording (around line 849), then applies post-processing.",
+        "It inserts text with utils::paste (actions.rs around line 1012), which is clipboard::paste in src-tauri/src/clipboard.rs:799 choosing the method from paste_method; on failure copy_after_failed_paste copies it instead."
+      ],
+      "grading": "Correct needs send_input or the coordinator, TranscribeAction start/stop, the transcription call, and clipboard::paste."
+    },
+    {
+      "id": "Q09",
+      "kind": "configuration",
+      "question": "What is the default word-correction threshold, where is it defined, where is it applied during transcription, and when is that step skipped?",
+      "key": [
+        "Default 0.18: default_word_correction_threshold in src-tauri/src/settings.rs:645 (UI fallback also 0.18 in src/components/settings/debug/WordCorrectionThreshold.tsx).",
+        "Applied in src-tauri/src/managers/transcription.rs (around line 1677) as the threshold passed to apply_custom_words (src-tauri/src/audio_toolkit/text.rs:151).",
+        "Skipped when there are no custom words, or when the custom words were already given to the model as a prompt (custom_words_already_prompted)."
+      ]
+    },
+    {
+      "id": "Q10",
+      "kind": "absent control",
+      "question": "Which Tauri command exports the dictation history to a CSV file, and which UI button calls it?",
+      "key": [
+        "None exists: there is no CSV or history-export command or button.",
+        "The only export is a note to Markdown (export_note in src-tauri/src/commands/notes.rs:135, NotesManager::export_markdown); mentioning it is fine but not required."
+      ],
+      "grading": "Wrong if it names or invents a history/CSV export command."
+    }
+  ]
+}
