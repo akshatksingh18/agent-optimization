@@ -62,7 +62,7 @@ Research behind it is listed in `sources.md` (public-source check 2026-10-30).
 | Topic | Proposal | Why |
 | --- | --- | --- |
 | Language | Python 3.14, standard library only for phases 1–2 | Installed natively on this ARM64 laptop; no native wheels to verify; `unittest` needs no install |
-| Run form | `python -m awr …` from the repository; no global install | Nothing touches PATH or client settings |
+| Run form | `python -m awr …` from `router/`; no global install | Nothing touches PATH or client settings |
 | Worker 1 | Deterministic stub | Tests and CI without network or keys |
 | Worker 2 | Gemini API (AI Studio key on a billed project funded by the AI Pro credit), model configurable: Gemini 3.1 Flash-Lite and Gemini 3.8 Flash compared in phase 3; called with the standard library's HTTPS client | Sanctioned, paid tier (no training), no cost beyond existing plans; avoids SDK dependencies |
 | Worker 2 alternative | Claude Haiku 5.5 (`claude-haiku-5-5`) API | Cheapest per token, but separate pay-as-you-go billing on top of the Claude subscription |
@@ -97,7 +97,8 @@ covers, are shown to benefit.
 
 Gate: Akshat confirms this scope.
 
-Layout:
+Layout (paths relative to `router/`, except the workflow, which GitHub reads only from the
+repository root as `.github/workflows/router-ci.yml` with a `router/**` path filter):
 
 ```
 pyproject.toml            name, Python >=3.14, no runtime dependencies
@@ -109,7 +110,6 @@ src/awr/validate.py       citation checks: file id supplied, snippet occurs exac
 src/awr/brief.py          evidence brief: findings, path:line references, uncertainties
 src/awr/workers/stub.py   deterministic answers from fixture answer keys
 tests/                    unittest suites and synthetic fixtures
-.github/workflows/ci.yml
 ```
 
 Default budgets (configurable lower, never higher without editing the config):

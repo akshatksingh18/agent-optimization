@@ -49,7 +49,7 @@ private runtime data or local-only recovery items today.
 
 ## Development boundary
 
-No install or run commands exist yet. Repository creation records the idea and plan; it does
+No install or run commands exist yet. This folder records the idea, plan and benchmark; it does
 not activate hooks or select a provider. `todo.md` defines the next implementation gate.
 No upstream implementation has been copied. Choose an explicit license before distributing code;
-this initial planning repository does not grant an open-source license.
+the repository grants no open-source license.
