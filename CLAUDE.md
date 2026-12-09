@@ -4,13 +4,15 @@ Akshat's research on making AI coding agents (Claude Code, Codex) cheaper, faste
 on Windows 11: which optional tools are worth adopting, and experiments such as routing work to a
 cheaper model. Git `origin` is the private <https://github.com/akshatksingh18/agent-optimization>.
 
-**Status:** Research. No optional tool is adopted and the router is parked after phase 0; a real
-workflow bottleneck (`tools.md`, "Next evaluation") or Akshat's request reopens either.
+**Status:** Research. No optional tool is adopted; a Serena versus Codebase Memory trial is planned
+and waits for Akshat's go (`code-nav-trial.md`). The router is parked after phase 0.
 
 ## Files
 
 - `tools.md` — **current evaluation board**: candidate tools by category, decisions, adoption
   triggers and the context-routing direction. Read in full before recommending or installing a tool.
+- `code-nav-trial.md` — planned Serena versus Codebase Memory trial: success measure, variants,
+  tasks, steps and approval gate; read before running it. Results replace its last section.
 - `router/` — the agent work router experiment (plan, synthetic benchmark, measured results); read
   `router/CLAUDE.md` before resuming it.
 - `.gitignore` — local editor, environment, log, temporary and OS-generated file exclusions.
