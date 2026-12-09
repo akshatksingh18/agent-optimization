@@ -39,6 +39,10 @@ installers and `git push` are blocked. Each run is capped at $8 API-equivalent. 
 Two runs per arm. If a run stops to ask for approval, it is resumed with "Approved. Continue to
 completion without further questions." at most twice; each resume counts as an intervention.
 
+Rerun: set `SUPERPOWERS_DIR` to a reviewed checkout, then
+`python harness/trial.py run superpowers-trial/spec.json` and `summary --markdown`
+(`harness/README.md`).
+
 Review before the run: the plugin's only hook prints the `using-superpowers` skill as session
 context; its helper scripts write only inside the working repository (`.superpowers/`, git-ignored);
 its one network request is an optional brainstorming logo, disabled by the telemetry variable.

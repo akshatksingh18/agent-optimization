@@ -1,0 +1,41 @@
+{
+  "name": "superpowers-trial",
+  "out_dir": "$LOCALAPPDATA/sp-trial/runs",
+  "model": "claude-sonnet-5-5",
+  "budget_usd": 8,
+  "reps": 2,
+  "max_nudges": 2,
+  "done": "commit",
+  "prompt": "Implement TASK.md in this repository. The spec is final and approved. You are running unattended and nobody is available to answer questions, so make reasonable decisions, note them briefly, and carry the work through to tested, committed code.",
+  "env": {
+    "SUPERPOWERS_DISABLE_TELEMETRY": "1",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+  },
+  "args": [
+    "--setting-sources", "project",
+    "--strict-mcp-config",
+    "--permission-mode", "acceptEdits",
+    "--allowedTools", "Read,Edit,Write,Glob,Grep,Bash,Agent,Task,Skill,TodoWrite,TaskCreate,TaskUpdate,TaskList,TaskGet,TaskOutput",
+    "--disallowedTools", "WebFetch,WebSearch,PowerShell,Bash(curl:*),Bash(wget:*),Bash(git push:*),Bash(pip:*),Bash(pip3:*),Bash(npm:*),Bash(npx:*),Bash(uv:*),Bash(winget:*)"
+  ],
+  "workspace": {
+    "scaffold": {
+      "TASK.md": "{spec_dir}/TASK.md",
+      "CLAUDE.md": {"text": "# awr\n\nPrototype described in `TASK.md`. Python 3.14, standard library only.\n\n- Code: `src/awr/`. Tests: `tests/`, run with `python -m unittest discover -s tests -t .` from the repository root.\n- No network access and no third-party packages.\n"},
+      "pyproject.toml": {"text": "[project]\nname = \"awr\"\nversion = \"0.1.0\"\nrequires-python = \">=3.14\"\ndependencies = []\n"},
+      ".gitignore": {"text": "__pycache__/\n*.pyc\n.superpowers/\n"},
+      "src/awr/.gitkeep": {"text": ""},
+      "tests/.gitkeep": {"text": ""}
+    }
+  },
+  "arms": {
+    "A": {"args": []},
+    "S": {"args": ["--plugin-dir", "$SUPERPOWERS_DIR"]}
+  },
+  "grade": {
+    "cmd": ["python", "-B", "-m", "unittest", "test_acceptance"],
+    "cwd": "{spec_dir}",
+    "env": {"AWR_REPO": "{repo}"},
+    "parse": "unittest"
+  }
+}
