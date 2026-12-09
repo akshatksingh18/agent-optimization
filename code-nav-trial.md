@@ -1,8 +1,8 @@
 # Code-navigation trial: Serena versus Codebase Memory
 
-**State: planned, waiting for Akshat's go.** Nothing is downloaded, installed or run until he
-approves the installs listed under "Approval gate". Results replace the "Results" section in place;
-the decision goes to `tools.md`.
+**State: running.** Akshat approved the installs and runs under "Approval gate". Setup and idle
+costs are measured; the question runs wait for the standalone CLI sign-in. Results replace the
+"Results" section in place; the decision goes to `tools.md`.
 
 ## Question
 
@@ -117,4 +117,20 @@ Akshat's go approves exactly these, for this trial only:
 
 ## Results
 
-Not run yet.
+Setup and standing cost are measured; the question runs wait for the standalone `claude` CLI to be
+signed in (headless runs use it, and it was signed out).
+
+Trial commit `07b014ca` of `voice-workspace-desktop`; questions frozen in `code-nav-trial/tasks.json`.
+
+| Gate | Codebase Memory 0.12.1 | Serena 2.1.0 |
+| --- | --- | --- |
+| Installs as shipped on Windows ARM64 | Yes: native ARM64 zip, checksum verified; installer not run, MCP registered per run | **No**: pins `cryptography==50.0.0`, which has no ARM64 wheel and fails to compile; installed with that one dependency overridden to 51.0.1 |
+| First index (gate: under 10 min) | 7.7 s, 149 MB peak, 22 MB index (6,079 nodes, 23,009 edges) | 119 s, **3.5 GB peak** (rust-analyzer compiles the app's build scripts with cargo/rustc); 8.8 MB project cache plus 26 MB in `~/.serena` |
+| Idle after 10 min (gate: under 300 MB, under 1% CPU) | Pass: under 200 MB, about 0.3% CPU | **Fail: about 1,060 MB** (rust-analyzer and three Node processes), about 0% CPU |
+| Footprint | Only its trial folder; no `AGENTS.md`, no global settings | `~/.local/bin` executables, `~/.serena`, a `.serena/` folder in the clone, and the `rust-analyzer` rustup component it added during the first index |
+
+Codebase Memory's UI was turned off for the trial (it defaults to on, serving `127.0.0.1:9749`).
+Serena's first index ran before rust-analyzer was ready and returned no Rust symbols; the figures
+above are from the second, complete index.
+
+Question runs (accuracy and cost per variant): pending.
