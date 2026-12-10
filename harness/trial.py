@@ -43,6 +43,8 @@ def load_spec(path: str | Path) -> dict:
             raise SpecError(f"spec is missing '{key}'")
     if not isinstance(spec["arms"], dict) or not spec["arms"]:
         raise SpecError("'arms' must be a non-empty object")
+    if "tasks_file" in spec:
+        spec["tasks"] = load_tasks_file(spec)
     tasks = spec.get("tasks")
     if tasks is None:
         if "prompt" not in spec:
@@ -62,9 +64,32 @@ def load_spec(path: str | Path) -> dict:
     return spec
 
 
+class _Strict(dict):
+    def __missing__(self, key):
+        raise SpecError(f"prompt_template uses {{{key}}}, which the task does not have")
+
+
+def load_tasks_file(spec: dict) -> list[dict]:
+    """Read tasks from a benchmark file: {"tasks": [{"id": ...}, ...], <shared fields>}."""
+    path = Path(expand(spec["tasks_file"], spec))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise SpecError(f"cannot read tasks_file {path}: {e}") from e
+    template = spec.get("prompt_template", "{question}")
+    shared = {k: v for k, v in data.items() if k != "tasks" and isinstance(v, (str, int, float))}
+    tasks = []
+    for t in data.get("tasks", []):
+        fields = _Strict({**shared, **{k: v for k, v in t.items() if isinstance(v, (str, int, float))}})
+        tasks.append({"id": t.get("id"), "prompt": template.format_map(fields)})
+    if not tasks:
+        raise SpecError(f"tasks_file {path} has no tasks")
+    return tasks
+
+
 def expand(value: str, spec: dict, **extra) -> str:
-    """Expand ~, environment variables and {spec_dir}/{repo}/{run_dir} placeholders."""
-    names = {"spec_dir": str(spec["_dir"]), **{k: str(v) for k, v in extra.items()}}
+    """Expand ~, environment variables and {spec_dir}/{python}/{repo}/{run_dir}/{task} placeholders."""
+    names = {"spec_dir": str(spec["_dir"]), "python": sys.executable, **{k: str(v) for k, v in extra.items()}}
     value = re.sub(r"\{(\w+)\}", lambda m: names.get(m.group(1), m.group(0)), value)
     value = os.path.expanduser(os.path.expandvars(value))
     unset = re.search(r"\$\{?(\w+)\}?|%(\w+)%", value)
@@ -93,18 +118,36 @@ def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
-def prepare_workspace(spec: dict, run_dir: Path) -> tuple[Path, str | None]:
+def prepare_workspace(spec: dict, run_dir: Path, arm: dict | None = None) -> tuple[Path, str | None]:
     """Return (working directory, starting commit or None)."""
     ws = spec.get("workspace", {})
+    exclude = (arm or {}).get("exclude", [])
     if "cwd" in ws:
+        if exclude:
+            raise SpecError("'exclude' needs a fresh workspace ('copy', 'template_repo' or 'scaffold'), not 'cwd'")
         cwd = Path(expand(ws["cwd"], spec))
         if not cwd.is_dir():
             raise SpecError(f"workspace cwd does not exist: {cwd}")
+        if ws.get("ref"):
+            head = subprocess.run(["git", "-C", str(cwd), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            want = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--verify", "--quiet", ws["ref"] + "^{commit}"],
+                                  capture_output=True, text=True).stdout.strip()
+            if not want or head != want:
+                raise SpecError(f"workspace cwd {cwd} is not at {ws['ref']} (HEAD {head[:12] or 'unknown'})")
         return cwd, None
     repo = run_dir / "repo"
+    if "copy" in ws:
+        src = Path(expand(ws["copy"], spec))
+        if not src.is_dir():
+            raise SpecError(f"workspace copy source does not exist: {src}")
+        shutil.copytree(src, repo)
+        remove_paths(repo, exclude)
+        return repo, None
     if "template_repo" in ws:
         subprocess.run(["git", "clone", "-q", expand(ws["template_repo"], spec), str(repo)], check=True)
         git(repo, "remote", "remove", "origin")
+        if ws.get("ref"):
+            git(repo, "checkout", "-q", "--detach", ws["ref"])
     elif "scaffold" in ws:
         repo.mkdir(parents=True)
         for dest, src in ws["scaffold"].items():
@@ -124,7 +167,22 @@ def prepare_workspace(spec: dict, run_dir: Path) -> tuple[Path, str | None]:
     if "scaffold" in ws:
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "Trial scaffold")
+    if exclude:
+        remove_paths(repo, exclude)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "Remove files excluded for this arm")
     return repo, git(repo, "rev-parse", "HEAD")
+
+
+def remove_paths(repo: Path, rel_paths: list[str]) -> None:
+    for rel in rel_paths:
+        target = repo / rel
+        if not is_inside(target, repo) or target.resolve() == repo.resolve():
+            raise SpecError(f"exclude path escapes the workspace: {rel}")
+        if target.is_dir():
+            remove_tree(target)
+        elif target.exists():
+            target.unlink()
 
 
 # ---------------------------------------------------------------- one session
@@ -193,7 +251,11 @@ def run_one(spec: dict, arm_name: str, task: dict, rep: int, rerun_aborted: bool
             return old
         remove_tree(run_dir)
     run_dir.mkdir(parents=True)
-    cwd, start = prepare_workspace(spec, run_dir)
+    try:
+        cwd, start = prepare_workspace(spec, run_dir, arm)
+    except BaseException:
+        remove_tree(run_dir)  # a half-made run would otherwise be skipped as existing
+        raise
     env = dict(os.environ, **{k: expand(v, spec) for k, v in spec.get("env", {}).items()})
     env.update({k: expand(v, spec) for k, v in arm.get("env", {}).items()})
     session = str(uuid.uuid4())
@@ -201,7 +263,7 @@ def run_one(spec: dict, arm_name: str, task: dict, rep: int, rerun_aborted: bool
     t0 = time.time()
     max_nudges = int(spec.get("max_nudges", 2))
     for i in range(max_nudges + 1):
-        prompt = task["prompt"] if i == 0 else spec.get("nudge", DEFAULT_NUDGE)
+        prompt = task["prompt"] + arm.get("prompt_suffix", "") if i == 0 else spec.get("nudge", DEFAULT_NUDGE)
         ti = time.time()
         p = subprocess.run(claude_cmd(spec, arm, prompt, session, resume=i > 0), cwd=cwd, env=env,
                            capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -230,7 +292,7 @@ def run_one(spec: dict, arm_name: str, task: dict, rep: int, rerun_aborted: bool
     else:
         log["status"] = "ok"
     if log["status"] == "ok" and spec.get("grade"):
-        log["grade"] = grade(spec, cwd, run_dir)
+        log["grade"] = grade(spec, cwd, run_dir, task["id"])
     log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
     return log
 
@@ -254,9 +316,9 @@ def merge_counts(dicts) -> dict:
 # ---------------------------------------------------------------- grading
 
 
-def grade(spec: dict, cwd: Path, run_dir: Path) -> dict:
+def grade(spec: dict, cwd: Path, run_dir: Path, task_id: str) -> dict:
     g = spec["grade"]
-    names = {"repo": cwd, "run_dir": run_dir}
+    names = {"repo": cwd, "run_dir": run_dir, "task": task_id}
     cmd = [expand(a, spec, **names) for a in g["cmd"]]
     gcwd = expand(g.get("cwd", "{repo}"), spec, **names)
     env = dict(os.environ, **{k: expand(v, spec, **names) for k, v in g.get("env", {}).items()})
@@ -317,6 +379,9 @@ def summarize(logs: list[dict]) -> dict:
         passed = [l["grade"]["passed"] for l in ok if isinstance(l.get("grade", {}).get("passed"), bool)]
         if passed:
             row["passed"] = f"{sum(passed)}/{len(passed)}"
+        review = sum(1 for l in ok if l.get("grade", {}).get("needs_review"))
+        if review:
+            row["needs_review"] = review
         arms[arm] = row
     return arms
 
@@ -326,19 +391,34 @@ def median(values: list) -> float | None:
     return round(statistics.median(values), 4) if values else None
 
 
+def grade_text(g: dict) -> str:
+    if isinstance(g.get("failed"), int):
+        return f"{g['tests'] - g['failed']}/{g['tests']}"
+    parts = []
+    if isinstance(g.get("passed"), bool):
+        parts.append("pass" if g["passed"] else "fail")
+    if g.get("needs_review"):
+        parts.append("review")
+    if parts:
+        return ", ".join(parts)
+    return json.dumps(g) if g else ""
+
+
 def markdown(logs: list[dict], arms: dict) -> str:
     lines = ["| Run | Status | Cost | Wall s | Turns | Nudges | Grade |", "| --- | --- | --- | --- | --- | --- | --- |"]
     for l in sorted(logs, key=lambda l: (l["arm"], l["task"], l["rep"])):
         g = l.get("grade", {})
-        gtxt = (f"{g['tests'] - g['failed']}/{g['tests']}" if isinstance(g.get("failed"), int)
-                else json.dumps(g) if g else "")
+        gtxt = grade_text(g)
         lines.append(f"| {l['arm']} {l['task']} r{l['rep']} | {l.get('status')} | {l.get('cost')} | "
                      f"{l.get('wall_s')} | {l.get('turns')} | {l.get('nudges')} | {gtxt} |")
-    lines += ["", "| Arm | OK runs | Other | Median cost | Median wall s | Median turns | Nudges | Mean failed |",
+    lines += ["", "| Arm | OK runs | Other | Median cost | Median wall s | Median turns | Nudges | Result |",
               "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     for arm, r in arms.items():
+        result = r.get("mean_failed", r.get("passed", ""))
+        if r.get("needs_review"):
+            result = f"{result} ({r['needs_review']} to review)".strip()
         lines.append(f"| {arm} | {r['runs_ok']} | {r['runs_other']} | {r['median_cost']} | {r['median_wall_s']} | "
-                     f"{r['median_turns']} | {r['nudges']} | {r.get('mean_failed', r.get('passed', ''))} |")
+                     f"{r['median_turns']} | {r['nudges']} | {result} |")
     return "\n".join(lines)
 
 
@@ -377,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
         if ns.cmd == "run":
             for arm, task, rep in plan_runs(spec, ns.arm, ns.rep, ns.task):
                 if ns.dry_run:
-                    print(arm, task["id"], rep, json.dumps(claude_cmd(spec, spec["arms"][arm], task["prompt"], "<id>", False)))
+                    print(arm, task["id"], rep, json.dumps(claude_cmd(spec, spec["arms"][arm], task["prompt"] + spec["arms"][arm].get("prompt_suffix", ""), "<id>", False)))
                     continue
                 spec["_out"].mkdir(parents=True, exist_ok=True)
                 log = run_one(spec, arm, task, rep, ns.rerun_aborted)

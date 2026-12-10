@@ -12,11 +12,11 @@ no gain over plain Claude Code, and the router is parked after phase 0.
 - `tools.md` — **current evaluation board**: candidate tools by category, decisions, adoption
   triggers and the context-routing direction. Read in full before recommending or installing a tool.
 - `code-nav-trial.md` — finished Serena versus Codebase Memory trial: method, gates, results and
-  decision; `code-nav-trial/tasks.json` holds its frozen questions and answer keys.
+  decision; `code-nav-trial/` holds its frozen questions, answer keys and harness spec.
 - `superpowers-trial.md` — finished Superpowers trial: task, arms, success measure and results;
   `superpowers-trial/` holds the task spec, hidden acceptance tests and harness spec.
-- `harness/` — reusable headless A/B trial runner with tests; read `harness/README.md` before
-  running or planning a trial. `.github/workflows/harness-ci.yml` runs its tests.
+- `harness/` — reusable headless A/B trial runner, answer grader and tests; each trial keeps its
+  `spec.json` beside its tasks. Read `harness/README.md` before running or planning a trial. `.github/workflows/harness-ci.yml` runs its tests.
 - `router/` — the agent work router experiment (plan, synthetic benchmark, measured results); read
   `router/CLAUDE.md` before resuming it.
 - `.gitignore` — local editor, environment, log, temporary, bytecode and OS-generated file exclusions.

@@ -9,6 +9,9 @@ Everything here is made up; no private or real project content.
   (`required`, `required_any`, `forbidden`, `notes`). Keyword checks are a first pass only;
   the final grade is a manual read of each answer against `notes`. Kept outside `fixture/` so
   agents under test cannot read the answers.
+- `spec.json` — reruns the benchmark through `../../harness/` with arms `natural` (helper
+  available), `delegated` (told to delegate) and `no-helper` (override removed); each run gets an
+  `answer.md` for the manual grade.
 - `fixture/` — the synthetic `shopfront` repository the agents work on: large files, a
   source/test pair, cross-file facts, a 13-line control file, a 120 KB minified JS line, a missing
   module, an ambiguous pair of limits, a concurrency race, insecure token generation and a

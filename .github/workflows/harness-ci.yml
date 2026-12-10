@@ -2,9 +2,9 @@ name: harness-ci
 
 on:
   push:
-    paths: ["harness/**", "*-trial/spec.json", ".github/workflows/harness-ci.yml"]
+    paths: ["harness/**", "**/spec.json", "**/tasks.json", ".github/workflows/harness-ci.yml"]
   pull_request:
-    paths: ["harness/**", "*-trial/spec.json", ".github/workflows/harness-ci.yml"]
+    paths: ["harness/**", "**/spec.json", "**/tasks.json", ".github/workflows/harness-ci.yml"]
   workflow_dispatch:
 
 permissions:

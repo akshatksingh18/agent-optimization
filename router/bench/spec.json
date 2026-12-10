@@ -1,0 +1,27 @@
+{
+  "name": "router-phase0",
+  "out_dir": "$LOCALAPPDATA/agent-trials/router-phase0",
+  "model": "claude-sonnet-5-5",
+  "reps": 1,
+  "max_nudges": 0,
+  "tasks_file": "{spec_dir}/tasks.json",
+  "prompt_template": "{question}\n\n{answer_instruction}",
+  "workspace": {"copy": "{spec_dir}/fixture"},
+  "args": [
+    "--setting-sources", "project",
+    "--strict-mcp-config",
+    "--no-session-persistence",
+    "--allowedTools", "Read,Grep,Glob,Agent",
+    "--disallowedTools", "Edit,Write,Bash,PowerShell,WebFetch,WebSearch,NotebookEdit"
+  ],
+  "arms": {
+    "natural": {},
+    "delegated": {"prompt_suffix": "\n\nDelegate the file reading to the Explore agent, then check its citations before answering."},
+    "no-helper": {"exclude": [".claude/agents/Explore.md"]}
+  },
+  "grade": {
+    "cmd": ["{python}", "-B", "{spec_dir}/../../harness/grade_answers.py", "--tasks", "{spec_dir}/tasks.json", "--task", "{task}", "--run-dir", "{run_dir}"],
+    "cwd": "{run_dir}",
+    "parse": "json"
+  }
+}

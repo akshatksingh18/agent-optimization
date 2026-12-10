@@ -214,5 +214,163 @@ class ShippedSpecTests(Base):
         self.assertIn("SUPERPOWERS_DIR is not set", err)
 
 
+
+import grade_answers  # noqa: E402
+import subprocess  # noqa: E402
+
+AGENT_OPT = HERE.parent.parent
+
+
+class WorkspaceTests(Base):
+    def make_fixture(self):
+        fx = self.tmp / "fixture"
+        (fx / ".claude" / "agents").mkdir(parents=True)
+        (fx / ".claude" / "agents" / "Explore.md").write_text("helper", encoding="utf-8")
+        (fx / "app.py").write_text("x = 1\n", encoding="utf-8")
+        return fx
+
+    def test_copy_exclude_and_prompt_suffix(self):
+        fx = self.make_fixture()
+        tasks = self.tmp / "tasks.json"
+        tasks.write_text(json.dumps({"answer_instruction": "Cite.", "tasks": [{"id": "T1", "question": "Q?"}]}), encoding="utf-8")
+        spec = self.spec(reps=1, done="any", workspace={"copy": str(fx)}, tasks_file=str(tasks),
+                         prompt_template="{question} {answer_instruction}",
+                         arms={"plain": {"exclude": [".claude/agents/Explore.md"]}, "told": {"prompt_suffix": " Delegate."}})
+        os.environ["FAKE_MODE"] = "never"
+        rc, _, err = self.run_cli("run", str(spec))
+        self.assertEqual(rc, 0, err)
+        out = self.tmp / "out"
+        self.assertFalse((out / "plain-T1-r1" / "repo" / ".claude" / "agents" / "Explore.md").exists())
+        self.assertTrue((out / "told-T1-r1" / "repo" / ".claude" / "agents" / "Explore.md").exists())
+        self.assertTrue((fx / ".claude" / "agents" / "Explore.md").exists())  # source untouched
+        prompts = [c[c.index("-p") + 1] for c in self.invocations()]
+        self.assertEqual(prompts, ["Q? Cite.", "Q? Cite. Delegate."])
+
+    def test_template_field_missing(self):
+        tasks = self.tmp / "tasks.json"
+        tasks.write_text(json.dumps({"tasks": [{"id": "T1", "question": "Q?"}]}), encoding="utf-8")
+        rc, _, err = self.run_cli("run", str(self.spec(tasks_file=str(tasks), prompt_template="{question} {nope}")), "--dry-run")
+        self.assertEqual(rc, 2)
+        self.assertIn("{nope}", err)
+
+    def test_exclude_escape_and_cwd_refused(self):
+        fx = self.make_fixture()
+        spec = self.spec(reps=1, workspace={"copy": str(fx)}, arms={"A": {"exclude": ["../seed.txt"]}})
+        self.assertEqual(self.run_cli("run", str(spec))[0], 2)
+        self.assertTrue((self.tmp / "seed.txt").exists())
+        spec = self.spec(reps=1, workspace={"cwd": str(fx)}, arms={"A": {"exclude": ["app.py"]}})
+        self.assertEqual(self.run_cli("run", str(spec))[0], 2)
+        self.assertTrue((fx / "app.py").exists())
+
+    def git_repo(self):
+        repo = self.tmp / "src-repo"
+        repo.mkdir()
+        run = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout.strip()
+        run("init", "-q", "-b", "main")
+        run("config", "user.name", "t")
+        run("config", "user.email", "t@example.invalid")
+        (repo / "f.txt").write_text("one", encoding="utf-8")
+        run("add", "-A")
+        run("commit", "-q", "-m", "one")
+        first = run("rev-parse", "HEAD")
+        (repo / "f.txt").write_text("two", encoding="utf-8")
+        run("commit", "-qam", "two")
+        return repo, first
+
+    def test_ref_pins_cwd_and_clone(self):
+        repo, first = self.git_repo()
+        spec = trial.load_spec(self.spec(workspace={"cwd": str(repo), "ref": first}))
+        with self.assertRaises(trial.SpecError):
+            trial.prepare_workspace(spec, self.tmp)
+        spec["workspace"] = {"template_repo": str(repo), "ref": first}
+        run_dir = self.tmp / "r"
+        run_dir.mkdir()
+        clone, start = trial.prepare_workspace(spec, run_dir)
+        self.assertEqual(start, first)
+        self.assertEqual((clone / "f.txt").read_text(encoding="utf-8"), "one")
+
+
+def stream(answer):
+    return json.dumps({"type": "result", "result": answer}) + "\n"
+
+
+class GradeAnswersTests(Base):
+    TASKS = {"tasks": [
+        {"id": "K", "question": "Retries?", "required": ["7", "compute_backoff"], "required_any": ["decoy", "legacy"],
+         "forbidden": ["maximum is 3"], "notes": "payments.py"},
+        {"id": "P", "question": "Where?", "key": ["Defined in a.rs:5."]}]}
+
+    def grade(self, task, *answers):
+        run_dir = self.tmp / f"run-{task}"
+        run_dir.mkdir(exist_ok=True)
+        for i, a in enumerate(answers):
+            (run_dir / f"inv{i}.jsonl").write_text(stream(a), encoding="utf-8")
+        tasks = self.tmp / "tasks.json"
+        tasks.write_text(json.dumps(self.TASKS), encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = grade_answers.main(["--tasks", str(tasks), "--task", task, "--run-dir", str(run_dir)])
+        return rc, json.loads(out.getvalue().splitlines()[-1]), run_dir
+
+    def test_keyword_pass_uses_last_invocation(self):
+        rc, r, run_dir = self.grade("K", "nothing", "It is 7 via COMPUTE_BACKOFF; the legacy 3 is unused.")
+        self.assertEqual((rc, r["passed"], r["needs_review"]), (0, True, True))
+        md = (run_dir / "answer.md").read_text(encoding="utf-8")
+        self.assertIn("## Notes", md)
+        self.assertIn("Result: pass", md)
+
+    def test_keyword_failures(self):
+        _, r, _ = self.grade("K", "The maximum is 3, see compute_backoff.")
+        self.assertEqual(r["passed"], False)
+        self.assertEqual(r["missing"], ["7"])
+        self.assertTrue(r["missing_any"])
+        self.assertEqual(r["forbidden_hit"], ["maximum is 3"])
+
+    def test_prose_key_needs_review_only(self):
+        _, r, run_dir = self.grade("P", "a.rs:5")
+        self.assertNotIn("passed", r)
+        self.assertTrue(r["needs_review"])
+        self.assertIn("Defined in a.rs:5.", (run_dir / "answer.md").read_text(encoding="utf-8"))
+
+    def test_unknown_task(self):
+        rc, r, _ = self.grade("Z", "x")
+        self.assertEqual(rc, 1)
+        self.assertIn("error", r)
+
+
+class ShippedTrialSpecs(Base):
+    def test_router_spec_end_to_end_with_fake_claude(self):
+        os.environ["LOCALAPPDATA"] = str(self.tmp / "local")
+        path = AGENT_OPT / "router" / "bench" / "spec.json"
+        rc, out, err = self.run_cli("run", str(path), "--dry-run")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(out.splitlines()), 36)
+        self.assertEqual([l.split()[0] for l in out.splitlines()[:3]], ["natural", "delegated", "no-helper"])
+        spec = trial.load_spec(path)
+        spec["claude_cmd"] = FAKE
+        os.environ["FAKE_MODE"] = "never"
+        task = next(t for t in spec["tasks"] if t["id"] == "T01")
+        self.assertIn("path:line", task["prompt"])
+        spec["_out"].mkdir(parents=True)
+        log = trial.run_one(spec, "no-helper", task, 1)
+        self.assertEqual(log["status"], "ok")
+        self.assertEqual(log["grade"]["passed"], False)
+        self.assertTrue((spec["_out"] / "no-helper-T01-r1" / "answer.md").exists())
+        self.assertFalse((spec["_out"] / "no-helper-T01-r1" / "repo" / ".claude" / "agents" / "Explore.md").exists())
+
+    def test_code_nav_spec_plans_baseline(self):
+        os.environ["LOCALAPPDATA"] = str(self.tmp / "local")
+        os.environ["CODE_NAV_REPO"] = str(self.tmp)
+        for v in ("CBM_TOOLS", "CBM_MCP_CONFIG"):
+            os.environ.pop(v, None)
+        path = AGENT_OPT / "code-nav-trial" / "spec.json"
+        rc, out, err = self.run_cli("run", str(path), "--arm", "A", "--dry-run")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(out.splitlines()), 10)
+        rc, _, err = self.run_cli("run", str(path), "--arm", "B", "--dry-run")
+        self.assertEqual(rc, 2)
+        self.assertIn("is not set", err)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -33,7 +33,7 @@
     "S": {"args": ["--plugin-dir", "$SUPERPOWERS_DIR"]}
   },
   "grade": {
-    "cmd": ["python", "-B", "-m", "unittest", "test_acceptance"],
+    "cmd": ["{python}", "-B", "-m", "unittest", "test_acceptance"],
     "cwd": "{spec_dir}",
     "env": {"AWR_REPO": "{repo}"},
     "parse": "unittest"

@@ -1,0 +1,29 @@
+{
+  "name": "code-nav-trial",
+  "out_dir": "$LOCALAPPDATA/agent-trials/code-nav",
+  "model": "claude-sonnet-5-5",
+  "reps": 1,
+  "max_nudges": 0,
+  "timeout_s": 900,
+  "tasks_file": "{spec_dir}/tasks.json",
+  "prompt_template": "{question}\n\n{answer_instruction}",
+  "workspace": {"cwd": "$CODE_NAV_REPO", "ref": "07b014cafd1d96c83986ee70b8b6eb26446e5b5f"},
+  "args": [
+    "--setting-sources", "project",
+    "--strict-mcp-config",
+    "--no-session-persistence",
+    "--disallowedTools", "Edit,Write,Bash,PowerShell,WebFetch,WebSearch,NotebookEdit,Agent,Task"
+  ],
+  "arms": {
+    "A": {"args": ["--allowedTools", "Read,Grep,Glob"]},
+    "B": {"args": ["--allowedTools", "Read,Grep,Glob,$CBM_TOOLS", "--mcp-config", "$CBM_MCP_CONFIG",
+                   "--append-system-prompt", "Prefer the Codebase Memory graph tools for finding definitions, references and call paths; use Read to confirm exact lines."]},
+    "C": {"args": ["--allowedTools", "Read,Grep,Glob,$SERENA_TOOLS", "--mcp-config", "$SERENA_MCP_CONFIG",
+                   "--append-system-prompt", "Prefer Serena's symbol tools for finding definitions, references and call paths; use Read to confirm exact lines."]}
+  },
+  "grade": {
+    "cmd": ["{python}", "-B", "{spec_dir}/../harness/grade_answers.py", "--tasks", "{spec_dir}/tasks.json", "--task", "{task}", "--run-dir", "{run_dir}"],
+    "cwd": "{run_dir}",
+    "parse": "json"
+  }
+}

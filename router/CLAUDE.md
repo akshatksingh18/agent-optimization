@@ -14,7 +14,8 @@ if Akshat asks, starting with broad multi-file tasks added to `bench/` that show
 - `architecture.md` — proposed routing, worker contract, permissions; read before implementation.
 - `evaluation.md` — baseline, measurements, quality checks, adoption gates; read before benchmarking.
 - `setup-plan.md` — phases, research, decisions; read before resuming any phase.
-- `bench/` — frozen tasks, answer keys, fixture, Haiku `Explore` override; read `bench/README.md` first.
+- `bench/` — frozen tasks, answer keys, fixture, Haiku `Explore` override and harness spec; read
+  `bench/README.md` first.
 - `results.md` — measured results only; read before repeating a trial or resuming.
 - `sources.md` — sources and claim limits; read before repeating claims.
 - `todo.md` — resume steps and activation gates.

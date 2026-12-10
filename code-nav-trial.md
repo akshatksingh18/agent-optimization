@@ -76,6 +76,11 @@ before/after snapshot of Claude and Codex settings, skills, `~/.agents`, startup
 matches. The 46 crates rust-analyzer downloaded stay in the shared `~/.cargo/registry` cache, which
 other builds also write to.
 
+**Rerun:** `code-nav-trial/spec.json` (`harness/README.md`) with `CODE_NAV_REPO` set to a clone at
+the pinned commit. Arm A is the original setup; the exact B and C tool lists and hints were not
+kept, so those arms take `CBM_MCP_CONFIG`/`CBM_TOOLS` and `SERENA_MCP_CONFIG`/`SERENA_TOOLS` and use
+reworded hints. A retest on a larger repository copies the spec with a new tasks file.
+
 **Revisit only if** a much larger repository makes Grep noisy enough to show measurable navigation
 waste. Codebase Memory would then be the one to retest: native on ARM64, fast to index, small idle
 cost, registered by hand. Serena would first need ARM64-installable dependencies and an idle
