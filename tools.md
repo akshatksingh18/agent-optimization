@@ -54,6 +54,8 @@ agent runtime, or generated documentation tree.
 | Alternate agent runtime | [Goose](https://github.com/aaif-goose/goose) | **Parked** | Overlaps Claude Code and Codex. Revisit only for a specific provider-neutral or extension use case that neither current agent can handle. |
 | Alternate terminal agent/UI | [Pi](https://github.com/earendil-works/pi) / [Pi setup](https://github.com/abhinand5/pi-setup) | **Parked** | A different interface is not a workflow improvement by itself. Revisit only if its minimal CLI or cost display solves a concrete daily friction. |
 | Always-on autonomous agent | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | **Separate future project** | Do not fold it into the normal coding workflow. Consider it only when an actual always-on automation has a defined owner, security boundary, budget, and hosting plan. |
+| Usage reporting | [ccusage](https://github.com/ryoppippi/ccusage) | **Not needed** | Counts tokens and cost per day or session. `session-audit/` already reports that plus the causes (cache rebuilds, context carry, tool output), locally and with no dependency. |
+| Shell-output filter | rtk | **Next candidate trial** | Filters command output before it reaches the agent. Bash output carried in context is 10% of measured cost (`session-audit.md`). Trial only if quiet flags and trimmed commands leave that share high; review its install and hooks first. |
 | Discovery list | [awesome-claude-code](https://github.com/hesreallyhim/awesome-claude-code) | **Reference only** | Use to discover candidates after a need is defined; inclusion is not evidence that a tool should be installed. |
 | Instruction scaffold | [senior-engineering-partner](https://github.com/NeoLabHQ/context-engineering-kit) | **Reference only** | Extract an individual durable rule only if it fills a demonstrated gap. Do not import a second broad instruction system that competes with the workspace `CLAUDE.md` files. |
 
@@ -125,6 +127,8 @@ measured document-discovery gap. Build a
 small route/show/check CLI only for a gap those leave, and expose it through MCP only if a
 cross-agent trial justifies it. No custom graph UI, generated wiki, transcript memory or new memory
 system. The router experiment (`router/`) tested delegation, a different lever for the same cost.
+The measured baseline (`session-audit.md`) puts the cost in context size, idle cache rebuilds,
+startup context and Bash output rather than in what gets read, so those habits come first.
 
 ## Next evaluation
 
@@ -134,8 +138,9 @@ There is no installation backlog. The next move depends on the first real bottle
   (`superpowers-trial.md`).
 - Measured navigation waste on a much larger repository → retest Codebase Memory there
   (`code-nav-trial.md`); OpenWiki only if the gap is explanation.
-- Verified context/token waste across sessions → measure the existing baseline first; only then
-  reconsider automatic or structural memory.
+- Bash output still a large share of cost after trimming commands (re-run `session-audit/`) →
+  trial a shell-output filter such as rtk. The baseline (`session-audit.md`) found no repeated-read
+  waste, so automatic or structural memory stays out.
 - Broad multi-file reading cost → resume `router/` with its broad-task benchmark (`router/todo.md`).
 - Meaningful multi-provider cost or availability problem → trial OpenRouter manually before adding
   routing infrastructure.

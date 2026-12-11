@@ -1,17 +1,17 @@
-name: harness-ci
+name: ci
 
 on:
   push:
-    paths: ["harness/**", "**/spec.json", "**/tasks.json", ".github/workflows/harness-ci.yml"]
+    paths: ["harness/**", "session-audit/**", "**/spec.json", "**/tasks.json", ".github/workflows/ci.yml"]
   pull_request:
-    paths: ["harness/**", "**/spec.json", "**/tasks.json", ".github/workflows/harness-ci.yml"]
+    paths: ["harness/**", "session-audit/**", "**/spec.json", "**/tasks.json", ".github/workflows/ci.yml"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: harness-ci-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -27,3 +27,5 @@ jobs:
           python-version: "3.14"
       - name: Harness tests
         run: python -m unittest discover -s harness/tests -v
+      - name: Session audit tests
+        run: python -W error::ResourceWarning -m unittest discover -s session-audit/tests -v

@@ -1,0 +1,44 @@
+# Session audit
+
+`audit.py` reads Claude Code's local transcripts and reports where the context cost goes and which
+part of it was avoidable. Standard library only; nothing leaves the machine.
+
+```powershell
+python session-audit/audit.py                      # Markdown report for every project
+python session-audit/audit.py --since 2026-12-01 --project agent-optimization
+python session-audit/audit.py --json --redact      # hashed project names, no paths: safe to share
+```
+
+Options: `--root` (default `~/.claude/projects`), `--since YYYY-MM-DD`, `--project TEXT`,
+`--json`, `--redact`, `--show-paths` (most re-read files), `--top N`.
+
+## What it reads
+
+Each `*.jsonl` under the root is one thread: a main session, or a subagent under
+`<session>/subagents/`, which counts toward its parent's project. Claude Code writes one record
+per content block and repeats the request's `usage` on each, so requests are deduplicated by
+`requestId`. The auditor reads token counts, model, speed, timestamps, tool names, tool-input
+paths and result sizes. It never prints message text or file contents, and `--redact` also drops
+project names and paths. Its reports still describe private work: keep them local unless redacted.
+
+## Method
+
+- **Cost** uses published API prices per model, with cache writes at 1.25x input (five-minute
+  TTL) or 2x (one-hour TTL), fast mode at 2x and Haiku 5.5's long-prompt rate. These prices
+  reproduce Claude Code's own logged cost for `claude-opus-5-5` exactly. They are API-equivalent:
+  on a subscription the same tokens count against usage limits instead of a bill. Models missing
+  from `PRICES` are priced as Opus 5.5 and listed in the report; update `PRICES` when prices change.
+  The logged `totalCostUSD` is not used because a forked session's record repeats its parent's totals.
+- **Cache rebuild:** a request after the first that wrote at least half its prompt, and 10,000+
+  tokens, to cache. Cause, checked in order: compaction just before it, model switch, fast-mode
+  toggle, idle gap past the cache TTL (one hour if the thread wrote one-hour cache entries, else
+  five minutes), otherwise unexplained. Extra cost is the write price minus the warm-read price.
+- **Carry cost:** the startup context (first request's prompt) and each tool result are written
+  to cache once and read back by every later request until the next compaction. Tool results are
+  sized at four characters per token.
+- **Context-size ceiling:** the cache-read cost of every token beyond 100k or 150k, an upper bound
+  on what compacting earlier could save (it ignores the summaries and rebuilds that would add).
+- **Repeated read:** the same file and range read again with no edit or compaction between.
+
+Tests use synthetic transcripts only: `python -m unittest discover -s session-audit/tests`;
+CI runs them (`.github/workflows/ci.yml`). Current findings: `../session-audit.md`.

@@ -54,4 +54,4 @@ alarms, so every run is marked `needs_review` and the final grade is a person re
   trial ends, or pass `--no-session-persistence` in `args` when no nudges are needed.
 - Fix the success measure in the trial's doc and commit it before the first run.
 - Tests: `python -m unittest discover -s harness/tests` (no network, no `claude` needed); CI runs
-  them on changes under `harness/` or to any `spec.json` or `tasks.json` (`.github/workflows/harness-ci.yml`).
+  them on changes under `harness/` or to any `spec.json` or `tasks.json` (`.github/workflows/ci.yml`).
