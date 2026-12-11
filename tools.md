@@ -129,6 +129,7 @@ cross-agent trial justifies it. No custom graph UI, generated wiki, transcript m
 system. The router experiment (`router/`) tested delegation, a different lever for the same cost.
 The measured baseline (`session-audit.md`) puts the cost in context size, idle cache rebuilds,
 startup context and Bash output rather than in what gets read, so those habits come first.
+Compacting earlier is not a cheap fix: a compacted session still holds about 104k tokens.
 
 ## Next evaluation
 

@@ -9,8 +9,10 @@ python session-audit/audit.py --since 2026-12-01 --project agent-optimization
 python session-audit/audit.py --json --redact      # hashed project names, no paths: safe to share
 ```
 
-Options: `--root` (default `~/.claude/projects`), `--since YYYY-MM-DD`, `--project TEXT`,
-`--json`, `--redact`, `--show-paths` (most re-read files), `--top N`.
+Options: `--root` (default `~/.claude/projects`), `--since` and `--until` (UTC dates; events
+outside the window are dropped, and a session that began earlier adds no startup context),
+`--project TEXT`, `--json`, `--redact`, `--show-paths` (most re-read files), `--top N`, and
+`--what-if 200k,260k,400k` (replay the sessions under other auto-compact windows).
 
 ## What it reads
 
@@ -29,6 +31,8 @@ project names and paths. Its reports still describe private work: keep them loca
   on a subscription the same tokens count against usage limits instead of a bill. Models missing
   from `PRICES` are priced as Opus 5.5 and listed in the report; update `PRICES` when prices change.
   The logged `totalCostUSD` is not used because a forked session's record repeats its parent's totals.
+- **Compaction calls** are not in the transcripts. Each is estimated at 2.5 cache reads of the
+  pre-compaction context plus 3,000 output tokens, from one session whose cost record shows the gap.
 - **Cache rebuild:** a request after the first that wrote at least half its prompt, and 10,000+
   tokens, to cache. Cause, checked in order: compaction just before it, model switch, fast-mode
   toggle, idle gap past the cache TTL (one hour if the thread wrote one-hour cache entries, else
@@ -39,6 +43,11 @@ project names and paths. Its reports still describe private work: keep them loca
 - **Context-size ceiling:** the cache-read cost of every token beyond 100k or 150k, an upper bound
   on what compacting earlier could save (it ignores the summaries and rebuilds that would add).
 - **Repeated read:** the same file and range read again with no edit or compaction between.
+- **What-if:** the context grows by the same tokens as in reality. Once it passes the window minus
+  33k (where Claude Code compacts), it resets to the median real post-compaction prompt. That reset
+  costs a compaction call plus a cache write. Tokens the real request carried beyond the simulated
+  context are refunded. The work is held constant, so compare rows with each other; the row for the
+  current window shows the simulation's own bias.
 
 Tests use synthetic transcripts only: `python -m unittest discover -s session-audit/tests`;
 CI runs them (`.github/workflows/ci.yml`). Current findings: `../session-audit.md`.

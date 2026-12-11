@@ -176,6 +176,39 @@ class ContextTests(Base):
         self.assertEqual(self.report()["ALL"]["tool_errors"], {"Bash": "1/1"})
 
 
+class WhatIfTests(Base):
+    def test_window_simulation(self):
+        log = Log()
+        log.request(0, w1h=60_000)
+        for m in range(1, 30):
+            log.request(m, read=60_000 + (m - 1) * 10_000, w1h=10_000)  # grows to 350k
+        for m in range(30, 230):
+            log.request(m / 4, read=350_000, w1h=100)                   # then stays there
+        log.compact(59).request(59.5, w1h=80_000)                       # real compaction to 80k
+        log.write(self.root)
+        th = audit.parse_thread(next(self.root.rglob("*.jsonl")), "main")
+        same = audit.what_if([th], 400_000)
+        self.assertEqual(same["compactions"], 0)
+        self.assertEqual(same["change"], 0)
+        lower = audit.what_if([th], 200_000)
+        self.assertGreater(lower["compactions"], 0)
+        self.assertLess(lower["change"], 0)  # a long plateau: reads avoided outweigh a few compactions
+        self.assertEqual(lower["post_compaction_prompt"], 80_002)  # plus 2 uncached input tokens
+        tiny = audit.what_if([th], 115_000)  # trigger 82k, just above the 80k reset: compacts constantly
+        self.assertGreater(tiny["change"], lower["change"])
+        r = self.report("--what-if", "200k,400000")["ALL"]
+        self.assertEqual([w["window"] for w in r["what_if"]], [200_000, 400_000])
+        self.assertEqual(audit.main(["--root", str(self.root), "--what-if", "big"]), 2)
+
+    def test_until_window(self):
+        Log().request(0, w1h=20_000).request(90, read=20_000, w1h=100).write(self.root)  # 10:00 and 11:30
+        self.assertEqual(self.report("--until", "2026-12-01"), {})
+        th = audit.parse_thread(next(self.root.rglob("*.jsonl")), "main", since=audit.datetime(2026, 12, 1, 11, tzinfo=audit.timezone.utc).timestamp())
+        self.assertEqual(len(th.requests), 1)
+        self.assertFalse(th.started)
+        self.assertEqual(audit.carry_costs(th)[0], 0.0)  # startup context not attributed mid-session
+
+
 class ScopeTests(Base):
     def test_subagent_joins_parent_project_and_filters(self):
         Log(session="p1", cwd="C:/work/alpha").request(0, w1h=10_000).write(self.root, name="p1")

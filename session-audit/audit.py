@@ -6,7 +6,7 @@ compactions, repeated file reads, the largest tool outputs and tool errors. It r
 tool names, sizes and file paths only; it never prints message text or file contents.
 Standard library only.
 
-    python session-audit/audit.py [--root DIR] [--since YYYY-MM-DD] [--project SUBSTR]
+    python session-audit/audit.py [--root DIR] [--since DATE] [--until DATE] [--project SUBSTR]
                                   [--json] [--redact] [--show-paths] [--top N]
 """
 from __future__ import annotations
@@ -42,6 +42,11 @@ PRICES = {
 }
 HAIKU_LONG = {"claude-haiku-5-5": (100_000, 5.0)}  # prompts above this many tokens cost this multiple
 FAST_MULTIPLIER = 2.0
+# The summary call behind each compaction is not written to the transcript. Claude Code's own cost
+# record for a compacting session shows it reading about 2.5x the pre-compaction context from cache
+# and writing about 3,000 output tokens (calibrated on one session, so treat it as a rough estimate).
+COMPACT_READ_PASSES = 2.5
+COMPACT_OUTPUT_TOKENS = 3_000
 REBUILD_MIN_TOKENS = 10_000      # smaller writes are normal turn-by-turn growth
 REBUILD_MIN_SHARE = 0.5          # a rebuild rewrites at least half the prompt
 BIG_OUTPUT_CHARS = 20_000        # about 5,000 tokens
@@ -101,6 +106,7 @@ class Thread:
     session: str
     project: str
     kind: str  # "main" or "subagent"
+    started: bool = True  # False when the thread began before the audited window
     requests: list[Request] = field(default_factory=list)
     compactions: list[dict] = field(default_factory=list)
     tool_calls: Counter = field(default_factory=Counter)
@@ -149,7 +155,8 @@ def lines(path: Path):
         yield from fh
 
 
-def parse_thread(path: Path, kind: str) -> Thread | None:
+def parse_thread(path: Path, kind: str, since: float | None = None, until: float | None = None) -> Thread | None:
+    """Parse one transcript, keeping only events timestamped in [since, until)."""
     usage_by_req: dict[str, tuple[dict, dict]] = {}
     order: list[str] = []
     tool_names: dict[str, tuple[str, dict]] = {}
@@ -173,6 +180,8 @@ def parse_thread(path: Path, kind: str) -> Thread | None:
         ts = parse_ts(ev.get("timestamp"))
         if ts and th.first_ts is None:
             th.first_ts = ts
+        if ts is not None and ((since is not None and ts < since) or (until is not None and ts >= until)):
+            continue
         if t == "system" and ev.get("subtype") == "compact_boundary":
             meta = ev.get("compactMetadata") or {}
             th.compactions.append({"pre": meta.get("preTokens"), "post": meta.get("postTokens"),
@@ -221,6 +230,7 @@ def parse_thread(path: Path, kind: str) -> Thread | None:
                         th.repeated_reads.append((key[0], size))
                     seen_reads[key] = size
     th.project = project_of(cwd, path.parent.name)
+    th.started = since is None or (th.first_ts or 0) >= since
     for rid in order:
         u, meta = usage_by_req[rid]
         cc = u.get("cache_creation") or {}
@@ -294,7 +304,7 @@ def carry_costs(th: Thread) -> tuple[float, float, Counter]:
     later_reads = [0.0] * (len(reqs) + 1)  # later_reads[i]: read price summed over requests i..end
     for i in range(len(reqs) - 1, -1, -1):
         later_reads[i] = later_reads[i + 1] + reqs[i].rates["read"]
-    per_token = reqs[0].write_rate + later_reads[1]
+    per_token = reqs[0].write_rate + later_reads[1] if th.started else 0.0
     startup = reqs[0].prompt * per_token
     ends = segments(th)
     by_tool: Counter = Counter()
@@ -304,6 +314,45 @@ def carry_costs(th: Thread) -> tuple[float, float, Counter]:
         reads = later_reads[pos + 1] - later_reads[ends[pos]] if ends[pos] > pos + 1 else 0.0
         by_tool[name] += chars / CHARS_PER_TOKEN * (reqs[pos].write_rate + reads)
     return startup, per_token * 1000, by_tool
+
+
+COMPACT_RESERVE = 33_000  # Claude Code compacts this far below the window (228k at 260k, 367k at 400k)
+
+
+def what_if(threads: list[Thread], window: int) -> dict:
+    """Replay each thread as if auto-compaction used `window`; a rough estimate, not a measurement.
+
+    The simulated context grows by the same tokens as the real one. Past `window - COMPACT_RESERVE`
+    it is compacted to the median real post-compaction prompt, which costs an estimated summary
+    call plus a cache write of that prompt. Tokens the real request carried beyond the simulated
+    context are refunded at the read price, or the write price when the real request rebuilt its
+    cache. It assumes the work itself (output, tool calls, re-reads after compaction) is unchanged.
+    """
+    posts = sorted(r.prompt for t in threads for r in t.requests if r.after_compact)
+    post = posts[len(posts) // 2] if posts else 100_000
+    trigger = window - COMPACT_RESERVE
+    real = simulated = 0.0
+    compactions = 0
+    for th in threads:
+        size = prev = None
+        for r in th.requests:
+            real += r.cost
+            if size is None or r.after_compact:
+                size = r.prompt if size is None else min(size, r.prompt)
+            else:
+                size += max(0, r.prompt - prev)
+            prev = r.prompt
+            extra = 0.0
+            if size > trigger and size > post:
+                extra = (size * COMPACT_READ_PASSES * r.rates["read"] + COMPACT_OUTPUT_TOKENS * r.rates["output"]
+                         + post * r.write_rate)
+                size = post
+                compactions += 1
+            excess = max(0, r.prompt - size)
+            rebuilt = r.written >= REBUILD_MIN_SHARE * r.prompt
+            simulated += r.cost + extra - excess * (r.write_rate if rebuilt else r.rates["read"])
+    return {"window": window, "change": share(simulated - real, real), "compactions": compactions,
+            "post_compaction_prompt": post}
 
 
 CONTEXT_CAPS = (100_000, 150_000)
@@ -330,7 +379,7 @@ def summarize(threads: list[Thread], show_paths: bool, top: int) -> dict:
                 by_cause[x["cause"]] += 1
                 cause_cost[x["cause"]] += x["extra_cost"]
         rep = [x for t in ths for x in t.repeated_reads]
-        startup = [t.requests[0].prompt for t in mains]
+        startup = [t.requests[0].prompt for t in mains if t.started]
         out_chars, calls, errors = Counter(), Counter(), Counter()
         for t in ths:
             out_chars.update(t.tool_output_chars)
@@ -347,12 +396,21 @@ def summarize(threads: list[Thread], show_paths: bool, top: int) -> dict:
         by_bucket = Counter()
         for r in reqs:
             by_bucket[next(lbl for lo, hi, lbl in BUCKETS if lo <= r.prompt < hi)] += r.cost
+        comp_cost = 0.0
+        for t in ths:
+            if t.compactions and t.requests:
+                rates = t.requests[-1].rates
+                comp_cost += sum((c["pre"] if isinstance(c.get("pre"), int) else 0) * COMPACT_READ_PASSES * rates["read"]
+                                 + COMPACT_OUTPUT_TOKENS * rates["output"] for c in t.compactions)
         unpriced = sorted({r.model for r in reqs if r.model not in PRICES and r.model != "<synthetic>"})
         row = {
             "sessions": len(mains),
             "subagent_threads": len(ths) - len(mains),
             "requests": len(reqs),
             "cost_usd": round(cost, 2),
+            "compaction_calls_cost_est": round(comp_cost, 2),
+            "cost_per_request": round((cost + comp_cost) / len(reqs), 4),
+            "prompt_tokens_mean": round(prompt / len(reqs)),
             "cost_split": {
                 "output": share(sum(r.output * r.rates["output"] for r in reqs), cost),
                 "cache_reads": share(sum(r.read * r.rates["read"] for r in reqs), cost),
@@ -377,6 +435,7 @@ def summarize(threads: list[Thread], show_paths: bool, top: int) -> dict:
             "rebuilds": dict(by_cause),
             "rebuild_share_of_cost": {k: share(v, cost) for k, v in cause_cost.items()},
             "compactions": len(comp),
+            "compaction_post_tokens_median": median([c["post"] for c in comp if isinstance(c.get("post"), int)]),
             "compaction_pre_tokens_median": median([c["pre"] for c in comp if isinstance(c.get("pre"), int)]),
             "repeated_reads": len(rep),
             "repeated_read_tokens": sum(sz for _, sz in rep) // CHARS_PER_TOKEN,
@@ -436,7 +495,9 @@ def markdown(report: dict) -> str:
     s = a["cost_split"]
     L = ["# Session audit", "",
          f"{a['sessions']} sessions, {a['subagent_threads']} subagent threads, {a['requests']:,} API requests, "
-         f"${a['cost_usd']:,.2f} at published API prices (a subscription is not billed this).", "",
+         f"${a['cost_usd']:,.2f} at published API prices (a subscription is not billed this), plus about "
+         f"${a['compaction_calls_cost_est']:,.2f} of unlogged compaction calls: ${a['cost_per_request']:.3f} per request, "
+         f"mean prompt {num(a['prompt_tokens_mean'])} tokens.", "",
          "## Where the cost goes", "",
          f"- Output {pct(s['output'])}, cache reads {pct(s['cache_reads'])}, cache writes {pct(s['cache_writes'])}, "
          f"uncached input {pct(s['uncached_input'])}; subagents {pct(s['subagents'])}. By model: {listing(a['cost_by_model'], pct)}.",
@@ -456,12 +517,17 @@ def markdown(report: dict) -> str:
     rb = ", ".join(f"{k} {v} ({pct(a['rebuild_share_of_cost'].get(k))})" for k, v in
                    sorted(a["rebuilds"].items(), key=lambda kv: -kv[1])) or "none"
     L += [f"- Cache rebuilds and their extra cost: {rb}.",
-          f"- Compactions: {a['compactions']} (median {num(a['compaction_pre_tokens_median'])} tokens before).",
+          f"- Compactions: {a['compactions']} (median {num(a['compaction_pre_tokens_median'])} tokens before, "
+          f"{num(a['compaction_post_tokens_median'])} after).",
           f"- Repeated file reads (same range, no edit or compaction between): {a['repeated_reads']}, about "
           f"{num(a['repeated_read_tokens'])} tokens.",
           f"- Tool errors (failed/calls): {listing(a['tool_errors'], str)}."]
     if a["unpriced_models"]:
         L.append(f"- Priced at Opus 5.5 rates (no list price here): {', '.join(a['unpriced_models'])}.")
+    if a.get("what_if"):
+        L.append("- Simulated auto-compact windows (cost change, simulated compactions): " + ", ".join(
+            f"{w['window'] // 1000}k {w['change'] * 100:+.0f}% ({w['compactions']})" for w in a["what_if"])
+            + f"; compaction resets to about {num(a['what_if'][0]['post_compaction_prompt'])} tokens. Rough: compare rows with each other, not with zero.")
     if a.get("most_reread_paths"):
         L.append(f"- Most re-read paths: {listing(a['most_reread_paths'], str)}.")
     L += ["", "## By project", "",
@@ -482,30 +548,31 @@ def markdown(report: dict) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", default=str(Path.home() / ".claude" / "projects"))
-    ap.add_argument("--since", help="only sessions starting on or after this date (YYYY-MM-DD)")
+    ap.add_argument("--since", help="only activity on or after this UTC date (YYYY-MM-DD)")
+    ap.add_argument("--until", help="only activity before this UTC date (YYYY-MM-DD)")
     ap.add_argument("--project", help="only projects whose name contains this text")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--redact", action="store_true", help="hash project names and drop paths (for sharing)")
     ap.add_argument("--show-paths", action="store_true", help="list the most re-read file paths")
     ap.add_argument("--top", type=int, default=8)
+    ap.add_argument("--what-if", help="comma-separated auto-compact windows to simulate, e.g. 200k,260k,400k")
     ns = ap.parse_args(argv)
     root = Path(ns.root)
     if not root.is_dir():
         print(f"audit: no such folder: {root}", file=sys.stderr)
         return 2
-    since = None
-    if ns.since:
+    bounds = {}
+    for name in ("since", "until"):
+        value = getattr(ns, name)
         try:
-            since = datetime.strptime(ns.since, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
+            bounds[name] = datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() if value else None
         except ValueError:
-            print("audit: --since must be YYYY-MM-DD", file=sys.stderr)
+            print(f"audit: --{name} must be YYYY-MM-DD", file=sys.stderr)
             return 2
     threads = []
     for path, kind in find_threads(root):
-        th = parse_thread(path, kind)
-        if th is None:
-            continue
-        if since and (th.first_ts or 0) < since:
+        th = parse_thread(path, kind, bounds["since"], bounds["until"])
+        if th is None or not th.requests:
             continue
         if ns.project and ns.project.lower() not in th.project.lower():
             continue
@@ -517,6 +584,13 @@ def main(argv: list[str] | None = None) -> int:
             parent = t.session if t.session in by_session else None
             t.project = by_session.get(parent, t.project)
     report = summarize(threads, ns.show_paths and not ns.redact, ns.top)
+    if ns.what_if and report:
+        try:
+            windows = [int(float(w.lower().rstrip("k")) * (1000 if w.lower().endswith("k") else 1)) for w in ns.what_if.split(",")]
+        except ValueError:
+            print("audit: --what-if takes token counts such as 200k,260000", file=sys.stderr)
+            return 2
+        report["ALL"]["what_if"] = [what_if(threads, w) for w in windows]
     if ns.redact:
         report = redact(report)
     print(json.dumps(report, indent=1) if ns.json else markdown(report))

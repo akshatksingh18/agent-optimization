@@ -4,8 +4,8 @@ Answers `tools.md`'s trigger "verified context/token waste across sessions" by m
 baseline first. The tool and its method are in `session-audit/README.md`; the figures below are
 aggregates only, with no project names or content.
 
-**Status:** Baseline measured. No memory or deduplication tool is justified; the savings are in
-habits and one candidate trial (shell-output filtering).
+**Status:** Baseline measured; the auto-compact window trial (below) runs until December 26, 2026.
+No memory or deduplication tool is justified; shell-output filtering is the next candidate trial.
 
 ## Data
 
@@ -36,10 +36,10 @@ Cache hit ratio is 97%, compaction fires at a median of 231k tokens, and tool er
    the whole prompt to the cache again: about $1.60 for 200k tokens, against about $0.60 for a fresh
    session's startup. Finish or hand over before a long break. After one, start a new session from
    the owning docs or a short hand-over note.
-2. **Keep sessions smaller.** Split unrelated tasks into their own sessions and `/clear` between
-   them; compact earlier on long tasks. Up to 19% is at stake. `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` can
-   lower the auto-compact point (community reports say it only lowers it and has had bugs), so trial
-   it and re-measure with this audit before relying on it.
+2. **Keep sessions smaller by splitting work, not by compacting sooner.** Split unrelated tasks
+   into their own sessions and `/clear` between them. Compaction only shrinks a session to about
+   104k tokens (75k of startup plus a 29k summary) and rewrites that to the cache, so a window below
+   about 260k costs more than it saves (see the trial below).
 3. **Trim Bash output.** Use quiet flags, `| tail`/`head`, and filter logs before printing them. If
    that doesn't cut the Bash share, trial a shell-output filter such as rtk: it is now the
    best-supported tool candidate.
@@ -49,6 +49,37 @@ Cache hit ratio is 97%, compaction fires at a median of 231k tokens, and tool er
 
 Not worth doing: transcript memory or read-deduplication tools, because repeated reads cost
 almost nothing.
+
+## Auto-compact window trial
+
+**Finding.** The user settings intend `autoCompactWindow: 260000`, and until December 2 Claude Code
+compacted at a median 229k tokens. From December 3 it compacted at 367k: per-model
+`modelSettings.<model>.autoCompactWindow: "auto"` entries, which take precedence over the top-level
+key, restored the 1M models' default window of about 400k. Comparing the two periods:
+
+| Window | Period | $ per request (incl. compaction calls) | Mean prompt | Share of cost at 200k+ |
+| --- | --- | --- | --- | --- |
+| 260k | Nov 14 – Dec 2 | $0.091 | 159k | 23% |
+| auto (~400k) | Dec 3 – Dec 11 | $0.101 | 225k | 69% |
+
+The periods' work differs, so `--what-if` replays the auto period under other windows. Compared
+with its own 400k row, 260k is about 4% cheaper, 200k about the same, and 150k over 60% dearer
+(constant compaction). On the 260k period, 200k is 16% dearer. The simulation is rough: it holds the
+work constant and estimates the unlogged compaction calls from one session's cost record.
+
+**Change (applied December 11, 2026).** Every `modelSettings` entry is now `autoCompactWindow:
+260000`, matching the top-level key; undo by setting them back to `"auto"`. Sessions already
+running keep their old window until restarted.
+
+**Success measure, fixed before the trial.** On December 26, run
+`python session-audit/audit.py --since 2026-12-12 --what-if 200k,260k,400k`. Keep 260k if:
+
+1. it took effect: the median compaction happens at 215k–245k tokens (near 367k means something
+   rewrote the per-model entries; find what before retrying);
+2. cost per request, compaction calls included, is no higher than the auto period's $0.101;
+3. no session visibly lost context it needed after a compaction (note any that do).
+
+Otherwise set the per-model entries back to `"auto"`. Either way, record the result here.
 
 ## Re-measure
 
