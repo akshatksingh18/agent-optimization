@@ -1,13 +1,14 @@
 """Audit local Claude Code session logs for avoidable context cost.
 
 Reads ~/.claude/projects/**/*.jsonl (main sessions and their subagents) and reports, per project
-and overall: spend, cache hit ratio, startup context and its parts, cache rebuilds and their likely causes,
-compactions, repeated file reads, the largest tool outputs and tool errors. It reads token counts,
-tool names, sizes and file paths only; it never prints message text or file contents.
+and overall: spend, cache hit ratio, startup context and its parts, startup changes and denied tools that
+still load, cache rebuilds and their likely causes, compactions, repeated file reads, the largest tool
+outputs, shell output by program and tool errors. It reads token counts, tool and program names, sizes
+and file paths only; it never prints message text, commands' arguments or file contents.
 Standard library only.
 
     python session-audit/audit.py [--root DIR] [--since DATE] [--until DATE] [--project SUBSTR]
-                                  [--json] [--redact] [--show-paths] [--top N]
+                                  [--json] [--redact] [--show-paths] [--top N] [--settings FILE]
 """
 from __future__ import annotations
 
@@ -64,6 +65,15 @@ STARTUP_MARKERS = [
     (re.compile(r"^# (Environment|userEmail|gitStatus|currentDate)\b"), "environment and git status"),
 ]
 CONNECTOR_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-")
+SHELL_TOOLS = {"Bash", "PowerShell"}
+# Leading words that only set up the shell; the program after them is the one counted.
+SHELL_SETUP = {"cd", "set", "export", "source", ".", "pushd", "popd", "set-location", "mkdir", "true", "env",
+               "for", "while", "until", "if", "case", "done", "fi", "esac", "}"}
+SHELL_PREFIX = {"do", "then", "else", "{", "(", "!", "&", "time", "exec"}  # dropped before the program name
+TOOL_CHARS_PER_TOKEN = 2.9  # measured on Claude Code's tool definitions
+SUBCOMMAND_PROGRAMS = {"git", "gh", "npm", "npx", "cargo", "dotnet", "docker", "claude"}
+STARTUP_CHANGE_MIN_TOKENS = 500  # smaller startup parts that appear or go are not reported
+TRANSIENT_PARTS = ("other messages", "environment and git status", "MCP servers still connecting")
 
 
 # ---------------------------------------------------------------- data
@@ -128,6 +138,9 @@ class Thread:
     repeated_reads: list[tuple[str, int]] = field(default_factory=list)  # (path, chars re-read)
     results: list[tuple[int, str, int]] = field(default_factory=list)  # (next request index, tool, chars)
     startup_parts: Counter = field(default_factory=Counter)  # part of the first request -> characters
+    startup_tools: set[str] = field(default_factory=set)  # tool names sent with the first request
+    shell_output_chars: Counter = field(default_factory=Counter)  # shell program -> output characters
+    last_tools: tuple[float, dict[str, int]] | None = None  # newest logged tool list: (time, name -> characters)
     first_ts: float | None = None
 
 
@@ -168,6 +181,33 @@ def tool_part(name: str) -> str:
         server = name.split("__")[1] if name.count("__") >= 2 else name[5:]
         return "MCP tools: " + ("account connector" if CONNECTOR_ID.match(server) else server)
     return "tool: " + name
+
+
+def shell_program(command: str) -> str:
+    """Name of the first real program a shell command runs (git and gh with their subcommand).
+
+    Only the program name is kept, never its arguments."""
+    for segment in re.split(r"&&|\|\||;|\n", command):
+        words = [w for w in segment.strip().split() if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w)]
+        while words and words[0].lower() in SHELL_PREFIX:
+            words.pop(0)
+        if not words or words[0].lower() in SHELL_SETUP:
+            continue
+        name = re.split(r"[\\/]", words[0].strip("\"'&"))[-1].lower()
+        name = re.sub(r"\.(exe|cmd|bat)$", "", name) or "?"
+        if re.match(r"^python[0-9.]*$|^py$", name):
+            return "python"
+        if name in SUBCOMMAND_PROGRAMS:
+            rest, sub_ = iter(words[1:]), ""
+            for w in rest:
+                if w in ("-C", "-c", "-R", "--repo"):  # options that take a value
+                    next(rest, None)
+                elif not w.startswith("-"):
+                    sub_ = w
+                    break
+            return f"{name} {sub_}" if re.fullmatch(r"[a-z][a-z-]*", sub_) else name
+        return name
+    return "?"
 
 
 def text_parts(text: str) -> Counter:
@@ -214,11 +254,15 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
             th.first_ts = ts
         if ts is not None and ((since is not None and ts < since) or (until is not None and ts >= until)):
             continue
+        if t == "api-request-shape" and ts is not None:
+            tools = [x for x in (ev.get("shape") or {}).get("tools") or [] if isinstance(x, dict)]
+            th.last_tools = (ts, {str(x.get("name", "?")): len(json.dumps(x)) for x in tools})
         if t == "api-request-shape" and not order and not th.startup_parts:
             shape = ev.get("shape") or {}
             for tool in shape.get("tools") or []:
                 if isinstance(tool, dict):
                     th.startup_parts[tool_part(str(tool.get("name", "?")))] += len(json.dumps(tool))
+                    th.startup_tools.add(str(tool.get("name", "?")))
             for block in shape.get("system") or []:
                 if isinstance(block, dict) and isinstance(block.get("text"), str):
                     th.startup_parts["system prompt"] += len(block["text"])
@@ -270,6 +314,8 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
                     th.tool_errors[name] += 1
                 if size >= BIG_OUTPUT_CHARS:
                     th.big_outputs.append((name, size))
+                if name in SHELL_TOOLS:
+                    th.shell_output_chars[shell_program(str(inp.get("command", "")))] += size
                 if name == "Read" and not c.get("is_error") and inp.get("file_path"):
                     key = (norm_path(str(inp["file_path"])), inp.get("offset"), inp.get("limit"), inp.get("pages"))
                     if key in seen_reads:
@@ -426,9 +472,10 @@ def summarize(threads: list[Thread], show_paths: bool, top: int) -> dict:
                 cause_cost[x["cause"]] += x["extra_cost"]
         rep = [x for t in ths for x in t.repeated_reads]
         startup = [t.requests[0].prompt for t in mains if t.started]
-        out_chars, calls, errors = Counter(), Counter(), Counter()
+        out_chars, calls, errors, shell = Counter(), Counter(), Counter(), Counter()
         for t in ths:
             out_chars.update(t.tool_output_chars)
+            shell.update(t.shell_output_chars)
             calls.update(t.tool_calls)
             errors.update(t.tool_errors)
         comp = [c for t in ths for c in t.compactions]
@@ -495,6 +542,7 @@ def summarize(threads: list[Thread], show_paths: bool, top: int) -> dict:
             "repeated_reads": len(rep),
             "repeated_read_tokens": sum(sz for _, sz in rep) // CHARS_PER_TOKEN,
             "tool_output_tokens_by_tool": {k: v // CHARS_PER_TOKEN for k, v in out_chars.most_common(top)},
+            "shell_output_tokens_by_program": {k: v // CHARS_PER_TOKEN for k, v in shell.most_common(top)},
             "big_outputs_by_tool": dict(Counter(n for t in ths for n, _ in t.big_outputs).most_common(top)),
             "tool_calls": dict(calls.most_common(top)),
             "tool_errors": {k: f"{v}/{calls[k]}" for k, v in errors.most_common(top)},
@@ -504,6 +552,52 @@ def summarize(threads: list[Thread], show_paths: bool, top: int) -> dict:
             row["most_reread_paths"] = dict(Counter(p for p, _ in rep).most_common(top))
         report[name] = row
     return report
+
+
+def denied(name: str, rules: list[str]) -> bool:
+    """True when a bare permissions.deny rule names this tool or its MCP server."""
+    return any(name == r or (r.startswith("mcp__") and name.startswith(r + "__")) for r in rules)
+
+
+def deny_rules(settings: Path) -> list[str]:
+    """Bare tool rules (no parenthesised specifier) from a settings file's permissions.deny."""
+    try:
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        rules = (data.get("permissions") or {}).get("deny") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [r for r in rules if isinstance(r, str) and "(" not in r]
+
+
+def startup_changes(threads: list[Thread], rules: list[str]) -> dict:
+    """Startup parts that appeared or went during the window, and denied tools still being sent."""
+    measured = sorted((t for t in threads if t.kind == "main" and t.started and t.startup_parts and t.first_ts),
+                      key=lambda t: t.first_ts)
+    if not measured:
+        return {}
+    day = lambda t: datetime.fromtimestamp(t.first_ts, timezone.utc).strftime("%Y-%m-%d")
+    seen: dict[str, list] = {}  # part -> [first day, last day, token sum, sessions]
+    for t in measured:
+        scale = t.requests[0].prompt / sum(t.startup_parts.values())
+        for k, v in t.startup_parts.items():
+            row = seen.setdefault(k, [day(t), day(t), 0.0, 0])
+            row[1] = day(t)
+            row[2] += v * scale
+            row[3] += 1
+    first, last = day(measured[0]), day(measured[-1])
+    changes = []
+    for k, (a, b, tok, n) in seen.items():
+        mean = round(tok / n)
+        if mean >= STARTUP_CHANGE_MIN_TOKENS and (a > first or b < last) and k not in TRANSIENT_PARTS:
+            changes.append({"part": k, "first": a, "last": b, "tokens_mean": mean, "sessions": n})
+    # Denied tools: judged on the newest tool list any session logged, which follows settings changes
+    # (a resumed session logs a new list) rather than on the newest session start.
+    latest = max((t.last_tools for t in threads if t.last_tools), default=None, key=lambda x: x[0])
+    sent = sorted(n for n in (latest[1] if latest else {}) if denied(n, rules))
+    return {"window": [first, last], "changes": sorted(changes, key=lambda c: (c["first"], c["part"])),
+            "denied_but_sent": sent,
+            "denied_but_sent_tokens": round(sum(latest[1][n] for n in sent) / TOOL_CHARS_PER_TOKEN) if sent else 0,
+            "latest_tools_at": datetime.fromtimestamp(latest[0], timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if latest else None}
 
 
 def share(part: float, whole: float) -> float | None:
@@ -569,7 +663,18 @@ def markdown(report: dict) -> str:
          f"first request): {listing(a['startup_parts_tokens_mean'], num)}.",
          f"- Tool outputs: {listing(a['tool_output_carry_share'], pct)}.",
          f"- Raw tool output tokens: {listing(a['tool_output_tokens_by_tool'], num)}; outputs over 5,000 tokens: "
-         f"{listing(a['big_outputs_by_tool'], str)}.", "",
+         f"{listing(a['big_outputs_by_tool'], str)}.",
+         f"- Shell output tokens by program: {listing(a['shell_output_tokens_by_program'], num)}."]
+    sc = a.get("startup_changes") or {}
+    if sc.get("changes"):
+        L.append(f"- Startup parts that appeared or went between {sc['window'][0]} and {sc['window'][1]} (mean tokens while "
+                 "present): " + "; ".join(f"{c['part']} {num(c['tokens_mean'])}, {c['first']} to {c['last']}"
+                                          for c in sc["changes"]) + ".")
+    if sc.get("denied_but_sent"):
+        L.append(f"- Denied in settings but still sent in the newest logged tool list ({sc['latest_tools_at']}): "
+                 f"{', '.join(sc['denied_but_sent'])}, about {num(sc['denied_but_sent_tokens'])} tokens. "
+                 "A deny rule does not remove these, so the rule saves nothing.")
+    L += ["",
          "## Avoidable cost signals", ""]
     rb = ", ".join(f"{k} {v} ({pct(a['rebuild_share_of_cost'].get(k))})" for k, v in
                    sorted(a["rebuilds"].items(), key=lambda kv: -kv[1])) or "none"
@@ -613,6 +718,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--show-paths", action="store_true", help="list the most re-read file paths")
     ap.add_argument("--top", type=int, default=8)
     ap.add_argument("--what-if", help="comma-separated auto-compact windows to simulate, e.g. 200k,260k,400k")
+    ap.add_argument("--settings", default=str(Path.home() / ".claude" / "settings.json"),
+                    help="settings file whose permissions.deny tool rules are checked against the latest session")
     ns = ap.parse_args(argv)
     root = Path(ns.root)
     if not root.is_dir():
@@ -641,6 +748,8 @@ def main(argv: list[str] | None = None) -> int:
             parent = t.session if t.session in by_session else None
             t.project = by_session.get(parent, t.project)
     report = summarize(threads, ns.show_paths and not ns.redact, ns.top)
+    if report:
+        report["ALL"]["startup_changes"] = startup_changes(threads, deny_rules(Path(ns.settings)))
     if ns.what_if and report:
         try:
             windows = [int(float(w.lower().rstrip("k")) * (1000 if w.lower().endswith("k") else 1)) for w in ns.what_if.split(",")]

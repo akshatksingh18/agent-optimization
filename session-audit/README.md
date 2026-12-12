@@ -12,11 +12,15 @@ python session-audit/audit.py --json --redact      # hashed project names, no pa
 Options: `--root` (default `~/.claude/projects`), `--since` and `--until` (UTC dates; events
 outside the window are dropped, and a session that began earlier adds no startup context),
 `--project TEXT`, `--json`, `--redact`, `--show-paths` (most re-read files), `--top N`, and
-`--what-if 200k,260k,400k` (replay the sessions under other auto-compact windows).
+`--what-if 200k,260k,400k` (replay the sessions under other auto-compact windows), and `--settings
+FILE` (default `~/.claude/settings.json`: its bare `permissions.deny` tool rules are checked against
+the newest logged tool list).
 
 `idle_guard.py` is a `UserPromptSubmit` hook built on the same transcripts: it pauses the first
 prompt once when a session of 100k+ tokens resumes after its prompt cache expired. Its docstring
 shows the settings entry; `../session-audit.md` records why and how it is installed.
+`startup_watch.py` is a `SessionStart` hook that tells the user once when the startup tool list
+gains a part of 500+ tokens or a denied tool still loads; it is built but not installed.
 
 ## What it reads
 
@@ -48,7 +52,13 @@ project names and paths. Its reports still describe private work: keep them loca
   (`api-request-shape`) and its opening messages (`api-request-blob`). Each tool, MCP server and
   message part (`CLAUDE.md` chain, skill listing, deferred tool names, MCP server instructions) is
   sized in characters and scaled to the request's logged prompt tokens. Only sizes are kept, and
-  sessions without these records are left out.
+  sessions without these records are left out. **Startup changes** list parts of 500+ tokens that
+  first appear after the window's first session or last appear before its last one. **Denied but
+  sent** compares the newest tool list any session logged (a resumed session logs a new one) with
+  the deny rules.
+- **Shell output by program:** each Bash or PowerShell result is credited to the first program its
+  command runs, after `cd`, variable assignments and loop keywords; `git` and `gh` keep their
+  subcommand. Only the program name is kept, never the arguments.
 - **Context-size ceiling:** the cache-read cost of every token beyond 100k or 150k, an upper bound
   on what compacting earlier could save (it ignores the summaries and rebuilds that would add).
 - **Repeated read:** the same file and range read again with no edit or compaction between.

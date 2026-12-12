@@ -19,7 +19,8 @@ measured, unused startup tools cut, idle-resume guard on; compact trial to Dec 2
   `spec.json` beside its tasks. Read `harness/README.md` before running or planning a trial.
 - `session-audit.md` — measured baseline of where Claude Code's context cost goes and what to
   change; `session-audit/` holds the local transcript auditor (`audit.py`), the idle-resume
-  guard hook (`idle_guard.py`), their README and tests.
+  guard hook (`idle_guard.py`), the startup-watch hook (`startup_watch.py`, not installed), their
+  README and tests.
 - `.github/workflows/ci.yml` — runs the harness and session-audit tests on Linux.
 - `router/` — the agent work router experiment (plan, synthetic benchmark, measured results); read
   `router/CLAUDE.md` before resuming it.

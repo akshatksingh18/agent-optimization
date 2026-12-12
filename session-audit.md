@@ -4,8 +4,8 @@ Answers `tools.md`'s trigger "verified context/token waste across sessions" by m
 baseline first. The tool and its method are in `session-audit/README.md`; the figures below are
 aggregates only, with no project names or content.
 
-**Status:** Baseline measured; unused startup tools removed and the idle-resume guard installed on
-December 11. The auto-compact window trial runs to December 26, 2026. Shell-output filtering is the next candidate trial.
+**Status:** Baseline measured; unused startup tools cut, idle-resume guard on, startup watch built and
+not installed. Compact window trial runs to December 26, 2026; shell-output filtering is ruled out.
 
 ## Data
 
@@ -28,7 +28,9 @@ bill, but the same tokens count against usage limits, which this research has hi
 | Repeated file reads (16, about 200 tokens) | under 0.1% |
 
 Cache hit ratio is 97%, compaction fires at a median of 231k tokens, and tool errors are rare (Bash
-2%, Edit 3%). Sessions opened at the workspace root carry 75% of the cost.
+2%, Edit 3%). Shell output by program: file reads (`cat`, `sed`, `grep`, `head`, `wc` and similar)
+77%, Python scripts 7%, and command output a filter such as rtk compresses (`git`, `gh`, `ls`,
+`find`, package managers) 11%. Sessions opened at the workspace root carry 75% of the cost.
 
 ## What to change
 
@@ -41,12 +43,12 @@ Cache hit ratio is 97%, compaction fires at a median of 231k tokens, and tool er
    into their own sessions and `/clear` between them. Compaction only shrinks a session to about
    104k tokens (75k of startup plus a 29k summary) and rewrites that to the cache, so a window below
    about 260k costs more than it saves (see the trial below).
-3. **Trim Bash output.** Use quiet flags, `| tail`/`head`, and filter logs before printing them. If
-   that doesn't cut the Bash share, trial a shell-output filter such as rtk: it is now the
-   best-supported tool candidate.
+3. **Trim file reads in Bash, not command output.** Most shell output is file content read with
+   `cat`, `sed` and `grep`: search first, then read line ranges rather than whole files. Command
+   output a filter such as rtk compresses is about 1% of cost, too little to justify installing one.
 4. **Keep the startup context free of unused tools.** Each 1,000 tokens removed saves about 0.3% of
-   cost. The unused tools are now removed (see below); recheck the startup parts when a new tool or
-   connector appears, before shortening the `CLAUDE.md` chain, which carries rules.
+   cost. The unused tools are now removed (see below); the startup watch reports a new tool or
+   connector. Check those before shortening the `CLAUDE.md` chain, which carries rules.
 
 Not worth doing: transcript memory or read-deduplication tools, because repeated reads cost
 almost nothing.
@@ -70,10 +72,13 @@ session over 96 desktop sessions:
 
 **Change (applied December 11, 2026).** User settings now set `enableArtifact: false` and deny the
 `Artifact`, `SuggestPluginInstall`, `SearchPlugins`, `SuggestSkills` and `mcp__visualize` tools by
-name, which removes their definitions from context. Artifacts would also upload workspace content
-to claude.ai, which the data egress policy rules out. A headless run's first request fell from
-36,244 to 23,591 tokens with only the `Artifact` change. Expected effect: about 16k fewer startup
-tokens (75.6k to about 60k) and about 4% lower cost. Undo by removing those entries.
+name. Artifacts would also upload workspace content to claude.ai, which the data egress policy
+rules out. A headless run's first request fell from 36,244 to 23,591 tokens with only the
+`Artifact` change. Tool lists logged since show the `Artifact`, artifact-server and `visualize`
+tools gone, but the three suggestion tools still load (the deny rules do not remove them; about
+2.0k tokens) and the artifact server's instructions still arrive (about 1.2k tokens). Expected
+effect: about 13k fewer startup tokens (75.6k to about 63k) and about 3% lower cost. Undo by
+removing those entries.
 
 ## Idle-resume guard
 
@@ -88,6 +93,26 @@ commands (so `/clear` and `/loop` work) or prompts that start with a tag (app ev
 session reports), and any error lets the prompt through. Verified by tests, by running the installed
 command on a synthetic idle transcript (blocked once, then allowed) and by a normal headless run.
 A real pause in the desktop app is not yet observed. Undo by removing the hook from user settings.
+
+## Startup watch
+
+**Finding.** Startup tools change without notice, and each change costs every later session. From
+November 2 to December 11 the auditor's startup-change report shows the unused `Artifact` tool
+(12.9k tokens) in 80 sessions until it was removed, `AskUserQuestion` (1.7k) from November 10 and
+the artifact server's tools (6.6k) from December 7; each was found only by measuring by hand. Deny
+rules can also fail silently, as the suggestion tools show.
+
+**Change (built December 12, 2026; not installed).** `session-audit/startup_watch.py` is a
+`SessionStart` hook. It compares the startup tool list of the newest other session with the parts
+seen at startup in the last 30 days, and shows a one-line notice to the user when a new part of
+500+ tokens appears, a known one grows by 1,000+ tokens, or a denied tool still loads in a session
+started after the settings were last saved. Each change is reported once, the first run only
+records, and any error stays silent. Replayed over the period's 94 session startups it gave 5
+notices: `AskUserQuestion` and the artifact server on the days they arrived, plus three that come
+from the replay itself (its first list was a small headless one, and today's deny rules applied to
+older sessions). A headless run showed the notice in the transcript as a hook message and in no API
+request; a run takes about one second. Installing it is a user-settings change, so it waits for
+approval; the docstring shows the entry.
 
 ## Auto-compact window trial
 
@@ -115,8 +140,8 @@ running keep their old window until restarted.
 
 1. it took effect: the median compaction happens at 215k–245k tokens (near 367k means something
    rewrote the per-model entries; find what before retrying);
-2. cost per request, compaction calls included, is no higher than $0.097: the auto period's $0.101
-   less about 4% for the startup trim applied the same day (the idle-resume guard may lower cost
+2. cost per request, compaction calls included, is no higher than $0.098: the auto period's $0.101
+   less about 3% for the startup trim applied the same day (the idle-resume guard may lower cost
    further, so if this is the only criterion met, decide on 1 and the `--what-if` rows);
 3. no session visibly lost context it needed after a compaction (note any that do).
 

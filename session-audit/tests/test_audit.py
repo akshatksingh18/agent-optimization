@@ -196,6 +196,46 @@ class ContextTests(Base):
         self.assertEqual(r["startup_parts_tokens_mean"]["system prompt"], round(1000 * 3_002 / total))
         self.assertNotIn(SECRET, json.dumps(r) + self.markdown())
 
+    def test_startup_changes_and_denied_tools(self):
+        def session(name, day, tools, minute=0):
+            log = Log(session=name)
+            stamp = f"2026-12-{day:02d}T10:00:00Z"
+            log.add(type="api-request-shape", timestamp=stamp,
+                    shape={"tools": [{"name": n, "description": "d" * 2_900} for n in tools], "system": []})
+            log.add(type="assistant", timestamp=stamp, requestId=f"r-{name}", message={
+                "id": f"m-{name}", "model": "claude-opus-5-5", "content": [],
+                "usage": {"input_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 1_000 * len(tools),
+                          "cache_creation": {"ephemeral_1h_input_tokens": 1_000 * len(tools)}, "output_tokens": 1}})
+            log.write(self.root)
+        session("a", 1, ["Read", "Big"])
+        session("b", 3, ["Read", "Big", "mcp__new__x", "SuggestSkills"])
+        session("c", 5, ["Read", "mcp__new__x", "SuggestSkills", "mcp__gone__y"])
+        settings = self.root / "settings.json"
+        settings.write_text(json.dumps({"permissions": {"deny": ["SuggestSkills", "mcp__gone", "Read(./x)", "Big"]}}))
+        sc = self.report("--settings", str(settings))["ALL"]["startup_changes"]
+        self.assertEqual(sc["window"], ["2026-12-01", "2026-12-05"])
+        self.assertEqual({c["part"]: (c["first"], c["last"]) for c in sc["changes"]},
+                         {"tool: Big": ("2026-12-01", "2026-12-03"), "MCP tools: new": ("2026-12-03", "2026-12-05"),
+                          "tool: SuggestSkills": ("2026-12-03", "2026-12-05"), "MCP tools: gone": ("2026-12-05", "2026-12-05")})
+        # Judged on the newest logged tool list: Big is no longer sent, a Read(...) rule is not a tool rule.
+        self.assertEqual(sc["denied_but_sent"], ["SuggestSkills", "mcp__gone__y"])
+        self.assertIn("Denied in settings but still sent", self.markdown("--settings", str(settings)))
+        missing = self.report("--settings", str(self.root / "none.json"))["ALL"]["startup_changes"]
+        self.assertEqual(missing["denied_but_sent"], [])
+
+    def test_shell_output_by_program(self):
+        cases = {"cd /x && cat a.txt": "cat", "FOO=1 python -I s.py": "python", "C:/P/Python314/python.exe x": "python",
+                 "git -C repo status": "git status", "git -C": "git", "git status --short": "git status", "gh run view 5": "gh run",
+                 "for f in *; do wc -l $f; done": "wc", "set -e; sed -n 1,5p f": "sed", "": "?",
+                 "& \"C:\\Tools\\rg.exe\" foo": "rg"}
+        for command, program in cases.items():
+            self.assertEqual(audit.shell_program(command), program, command)
+        Log().request(0, w1h=10_000, tools=[("Bash", {"command": "cat " + SECRET}), ("PowerShell", {"command": "git log -5"})]) \
+            .result(0, 0, 4_000).result(0, 1, 800).write(self.root)
+        r = self.report()["ALL"]
+        self.assertEqual(r["shell_output_tokens_by_program"], {"cat": 1_000, "git log": 200})
+        self.assertNotIn(SECRET, json.dumps(r) + self.markdown())
+
     def test_errors_counted(self):
         Log().request(0, w1h=10_000, tools=[("Bash", {"command": "x"})]).result(0, 0, 100, error=True) \
             .request(1, read=10_000).write(self.root)
