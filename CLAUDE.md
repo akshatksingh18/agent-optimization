@@ -4,8 +4,8 @@ Akshat's research on making AI coding agents (Claude Code, Codex) cheaper, faste
 on Windows 11: which optional tools are worth adopting, and experiments such as routing work to a
 cheaper model. Git `origin` is the private <https://github.com/akshatksingh18/agent-optimization>.
 
-**Status:** Research; no optional tool adopted (trials found no gain, router parked). Context-cost
-baseline measured, unused startup tools removed; auto-compact trial runs to Dec 26 (`session-audit.md`).
+**Status:** Research; no optional tool adopted (trials found no gain, router parked). Cost baseline
+measured, unused startup tools cut, idle-resume guard on; compact trial to Dec 26 (`session-audit.md`).
 
 ## Files
 
@@ -18,7 +18,8 @@ baseline measured, unused startup tools removed; auto-compact trial runs to Dec 
 - `harness/` — reusable headless A/B trial runner, answer grader and tests; each trial keeps its
   `spec.json` beside its tasks. Read `harness/README.md` before running or planning a trial.
 - `session-audit.md` — measured baseline of where Claude Code's context cost goes and what to
-  change; `session-audit/` holds the local transcript auditor (`audit.py`), its README and tests.
+  change; `session-audit/` holds the local transcript auditor (`audit.py`), the idle-resume
+  guard hook (`idle_guard.py`), their README and tests.
 - `.github/workflows/ci.yml` — runs the harness and session-audit tests on Linux.
 - `router/` — the agent work router experiment (plan, synthetic benchmark, measured results); read
   `router/CLAUDE.md` before resuming it.

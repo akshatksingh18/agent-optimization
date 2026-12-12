@@ -4,8 +4,8 @@ Answers `tools.md`'s trigger "verified context/token waste across sessions" by m
 baseline first. The tool and its method are in `session-audit/README.md`; the figures below are
 aggregates only, with no project names or content.
 
-**Status:** Baseline measured; unused startup tools removed December 11, and the auto-compact window
-trial runs to December 26, 2026. Shell-output filtering is the next candidate trial.
+**Status:** Baseline measured; unused startup tools removed and the idle-resume guard installed on
+December 11. The auto-compact window trial runs to December 26, 2026. Shell-output filtering is the next candidate trial.
 
 ## Data
 
@@ -35,7 +35,8 @@ Cache hit ratio is 97%, compaction fires at a median of 231k tokens, and tool er
 1. **Don't resume a large context after a break of over an hour.** Resuming makes Claude Code write
    the whole prompt to the cache again: about $1.60 for 200k tokens, against about $0.60 for a fresh
    session's startup. Finish or hand over before a long break. After one, start a new session from
-   the owning docs or a short hand-over note.
+   the owning docs or a short hand-over note. The idle-resume guard (below) now pauses the first
+   message to such a session once, as a reminder.
 2. **Keep sessions smaller by splitting work, not by compacting sooner.** Split unrelated tasks
    into their own sessions and `/clear` between them. Compaction only shrinks a session to about
    104k tokens (75k of startup plus a 29k summary) and rewrites that to the cache, so a window below
@@ -74,6 +75,20 @@ to claude.ai, which the data egress policy rules out. A headless run's first req
 36,244 to 23,591 tokens with only the `Artifact` change. Expected effect: about 16k fewer startup
 tokens (75.6k to about 60k) and about 4% lower cost. Undo by removing those entries.
 
+## Idle-resume guard
+
+**Finding.** In the period, 109 requests resumed a main session of 100k+ tokens after its cache
+expired, and rewriting those caches cost $140 (about 11% of all cost). Below 100k, 39 more cost $45.
+
+**Change (installed December 11, 2026).** `session-audit/idle_guard.py` runs as a user-level
+`UserPromptSubmit` hook. When the session holds 100k+ tokens (`IDLE_GUARD_MIN_TOKENS`) and has been
+idle past its cache lifetime, it blocks the first prompt once with the size, idle time and rewrite
+cost, and suggests a new session; sending the message again goes through. It never blocks slash
+commands (so `/clear` and `/loop` work) or prompts that start with a tag (app events, subagent and
+session reports), and any error lets the prompt through. Verified by tests, by running the installed
+command on a synthetic idle transcript (blocked once, then allowed) and by a normal headless run.
+A real pause in the desktop app is not yet observed. Undo by removing the hook from user settings.
+
 ## Auto-compact window trial
 
 **Finding.** The user settings intend `autoCompactWindow: 260000`, and until December 2 Claude Code
@@ -101,7 +116,8 @@ running keep their old window until restarted.
 1. it took effect: the median compaction happens at 215k–245k tokens (near 367k means something
    rewrote the per-model entries; find what before retrying);
 2. cost per request, compaction calls included, is no higher than $0.097: the auto period's $0.101
-   less about 4% for the startup trim applied the same day;
+   less about 4% for the startup trim applied the same day (the idle-resume guard may lower cost
+   further, so if this is the only criterion met, decide on 1 and the `--what-if` rows);
 3. no session visibly lost context it needed after a compaction (note any that do).
 
 Otherwise set the per-model entries back to `"auto"`. Either way, record the result here.

@@ -14,6 +14,10 @@ outside the window are dropped, and a session that began earlier adds no startup
 `--project TEXT`, `--json`, `--redact`, `--show-paths` (most re-read files), `--top N`, and
 `--what-if 200k,260k,400k` (replay the sessions under other auto-compact windows).
 
+`idle_guard.py` is a `UserPromptSubmit` hook built on the same transcripts: it pauses the first
+prompt once when a session of 100k+ tokens resumes after its prompt cache expired. Its docstring
+shows the settings entry; `../session-audit.md` records why and how it is installed.
+
 ## What it reads
 
 Each `*.jsonl` under the root is one thread: a main session, or a subagent under
