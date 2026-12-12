@@ -1,7 +1,7 @@
 """Audit local Claude Code session logs for avoidable context cost.
 
 Reads ~/.claude/projects/**/*.jsonl (main sessions and their subagents) and reports, per project
-and overall: spend, cache hit ratio, startup context, cache rebuilds and their likely causes,
+and overall: spend, cache hit ratio, startup context and its parts, cache rebuilds and their likely causes,
 compactions, repeated file reads, the largest tool outputs and tool errors. It reads token counts,
 tool names, sizes and file paths only; it never prints message text or file contents.
 Standard library only.
@@ -52,6 +52,18 @@ REBUILD_MIN_SHARE = 0.5          # a rebuild rewrites at least half the prompt
 BIG_OUTPUT_CHARS = 20_000        # about 5,000 tokens
 CHARS_PER_TOKEN = 4
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+# Startup context parts. Claude Code logs the first request's tool definitions and system prompt
+# ("api-request-shape") and its opening messages ("api-request-blob"). Message text is split into
+# parts at these line markers and only the part sizes are kept.
+STARTUP_MARKERS = [
+    (re.compile(r"^Contents of .*CLAUDE"), "CLAUDE.md chain"),
+    (re.compile(r"^The following skills"), "skill listing"),
+    (re.compile(r"^The following deferred tools"), "deferred tool names"),
+    (re.compile(r"^The following MCP servers are still connecting"), "MCP servers still connecting"),
+    (re.compile(r"^(# MCP Server Instructions|The following MCP servers have provided)"), "MCP server instructions"),
+    (re.compile(r"^# (Environment|userEmail|gitStatus|currentDate)\b"), "environment and git status"),
+]
+CONNECTOR_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-")
 
 
 # ---------------------------------------------------------------- data
@@ -115,6 +127,7 @@ class Thread:
     big_outputs: list[tuple[str, int]] = field(default_factory=list)
     repeated_reads: list[tuple[str, int]] = field(default_factory=list)  # (path, chars re-read)
     results: list[tuple[int, str, int]] = field(default_factory=list)  # (next request index, tool, chars)
+    startup_parts: Counter = field(default_factory=Counter)  # part of the first request -> characters
     first_ts: float | None = None
 
 
@@ -150,6 +163,25 @@ def project_of(cwd: str | None, folder: str) -> str:
     return folder
 
 
+def tool_part(name: str) -> str:
+    if name.startswith("mcp__"):
+        server = name.split("__")[1] if name.count("__") >= 2 else name[5:]
+        return "MCP tools: " + ("account connector" if CONNECTOR_ID.match(server) else server)
+    return "tool: " + name
+
+
+def text_parts(text: str) -> Counter:
+    """Characters of a startup message by part, using STARTUP_MARKERS; never keeps the text."""
+    out, label = Counter(), "other messages"
+    for line in text.splitlines(keepends=True):
+        for pattern, name in STARTUP_MARKERS:
+            if pattern.match(line):
+                label = name
+                break
+        out[label] += len(line)
+    return out
+
+
 def lines(path: Path):
     with path.open(encoding="utf-8", errors="replace") as fh:
         yield from fh
@@ -182,7 +214,21 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
             th.first_ts = ts
         if ts is not None and ((since is not None and ts < since) or (until is not None and ts >= until)):
             continue
-        if t == "system" and ev.get("subtype") == "compact_boundary":
+        if t == "api-request-shape" and not order and not th.startup_parts:
+            shape = ev.get("shape") or {}
+            for tool in shape.get("tools") or []:
+                if isinstance(tool, dict):
+                    th.startup_parts[tool_part(str(tool.get("name", "?")))] += len(json.dumps(tool))
+            for block in shape.get("system") or []:
+                if isinstance(block, dict) and isinstance(block.get("text"), str):
+                    th.startup_parts["system prompt"] += len(block["text"])
+        elif t == "api-request-blob" and not order and th.startup_parts:
+            content = (ev.get("message") or {}).get("content")
+            blocks = [{"text": content}] if isinstance(content, str) else content or []
+            for block in blocks:
+                if isinstance(block, dict) and isinstance(block.get("text"), str):
+                    th.startup_parts.update(text_parts(block["text"]))
+        elif t == "system" and ev.get("subtype") == "compact_boundary":
             meta = ev.get("compactMetadata") or {}
             th.compactions.append({"pre": meta.get("preTokens"), "post": meta.get("postTokens"),
                                    "trigger": meta.get("trigger")})
@@ -402,6 +448,13 @@ def summarize(threads: list[Thread], show_paths: bool, top: int) -> dict:
                 rates = t.requests[-1].rates
                 comp_cost += sum((c["pre"] if isinstance(c.get("pre"), int) else 0) * COMPACT_READ_PASSES * rates["read"]
                                  + COMPACT_OUTPUT_TOKENS * rates["output"] for c in t.compactions)
+        # Startup parts in tokens: each session's part sizes scaled to its first request's prompt.
+        measured = [t for t in mains if t.started and t.startup_parts]
+        part_tokens = Counter()
+        for t in measured:
+            scale = t.requests[0].prompt / sum(t.startup_parts.values())
+            for k, v in t.startup_parts.items():
+                part_tokens[k] += v * scale / len(measured)
         unpriced = sorted({r.model for r in reqs if r.model not in PRICES and r.model != "<synthetic>"})
         row = {
             "sessions": len(mains),
@@ -424,6 +477,8 @@ def summarize(threads: list[Thread], show_paths: bool, top: int) -> dict:
             "startup_tokens_max": max(startup) if startup else None,
             "startup_carry_share": share(startup_cost, cost),
             "cost_per_1k_startup_tokens": round(per_1k, 2),
+            "startup_parts_sessions": len(measured),
+            "startup_parts_tokens_mean": {k: round(v) for k, v in part_tokens.most_common(top)},
             "tool_output_carry_share": {k: share(v, cost) for k, v in tool_cost.most_common(top)},
             "cost_by_prompt_size": {lbl: share(by_bucket[lbl], cost) for _, _, lbl in BUCKETS},
             # Ceiling on what keeping context below a size could save: the cache-read cost of every
@@ -510,6 +565,8 @@ def markdown(report: dict) -> str:
          f"- Startup context (system prompt, tools, CLAUDE.md chain, skills, first message): median "
          f"{num(a['startup_tokens_median'])} tokens, max {num(a['startup_tokens_max'])}; {pct(a['startup_carry_share'])} of cost. "
          f"Each 1,000 startup tokens cost ${a['cost_per_1k_startup_tokens']:,.2f} over these sessions.",
+         f"- Largest startup parts (mean tokens per session, {a['startup_parts_sessions']} sessions with a logged "
+         f"first request): {listing(a['startup_parts_tokens_mean'], num)}.",
          f"- Tool outputs: {listing(a['tool_output_carry_share'], pct)}.",
          f"- Raw tool output tokens: {listing(a['tool_output_tokens_by_tool'], num)}; outputs over 5,000 tokens: "
          f"{listing(a['big_outputs_by_tool'], str)}.", "",

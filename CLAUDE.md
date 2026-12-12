@@ -5,7 +5,7 @@ on Windows 11: which optional tools are worth adopting, and experiments such as 
 cheaper model. Git `origin` is the private <https://github.com/akshatksingh18/agent-optimization>.
 
 **Status:** Research; no optional tool adopted (trials found no gain, router parked). Context-cost
-baseline measured; auto-compact window trial runs to Dec 26 (`session-audit.md`).
+baseline measured, unused startup tools removed; auto-compact trial runs to Dec 26 (`session-audit.md`).
 
 ## Files
 

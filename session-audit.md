@@ -4,8 +4,8 @@ Answers `tools.md`'s trigger "verified context/token waste across sessions" by m
 baseline first. The tool and its method are in `session-audit/README.md`; the figures below are
 aggregates only, with no project names or content.
 
-**Status:** Baseline measured; the auto-compact window trial (below) runs until December 26, 2026.
-No memory or deduplication tool is justified; shell-output filtering is the next candidate trial.
+**Status:** Baseline measured; unused startup tools removed December 11, and the auto-compact window
+trial runs to December 26, 2026. Shell-output filtering is the next candidate trial.
 
 ## Data
 
@@ -43,12 +43,36 @@ Cache hit ratio is 97%, compaction fires at a median of 231k tokens, and tool er
 3. **Trim Bash output.** Use quiet flags, `| tail`/`head`, and filter logs before printing them. If
    that doesn't cut the Bash share, trial a shell-output filter such as rtk: it is now the
    best-supported tool candidate.
-4. **Trim the startup context where it is cheap to.** Each 1,000 tokens removed saves about 0.3% of
-   cost. Check `/context` for unused MCP servers, tools and skill listings before shortening the
-   `CLAUDE.md` chain, which carries rules.
+4. **Keep the startup context free of unused tools.** Each 1,000 tokens removed saves about 0.3% of
+   cost. The unused tools are now removed (see below); recheck the startup parts when a new tool or
+   connector appears, before shortening the `CLAUDE.md` chain, which carries rules.
 
 Not worth doing: transcript memory or read-deduplication tools, because repeated reads cost
 almost nothing.
+
+## Startup context trim
+
+**Finding.** Claude Code logs each session's first request: its tool definitions, system prompt and
+opening messages. The auditor sizes their parts, scaled to the logged token count. Mean tokens per
+session over 96 desktop sessions:
+
+| Part | Tokens | Used in the period? |
+| --- | --- | --- |
+| Built-in system prompt | 11,600 | fixed |
+| `Artifact` tool | 10,900 | never called |
+| Built-in browser tools | 7,500 | 433 calls, kept |
+| Skill listing | 6,800 | kept: descriptions trigger skills |
+| `CLAUDE.md` chain | 6,700 | kept: carries the rules |
+| PowerShell tool | 3,300 | 272 calls, kept |
+| Plugin and skill suggestion tools | 2,000 | never called |
+| Inline widget tools (`visualize`) | 1,400 | never called |
+
+**Change (applied December 11, 2026).** User settings now set `enableArtifact: false` and deny the
+`Artifact`, `SuggestPluginInstall`, `SearchPlugins`, `SuggestSkills` and `mcp__visualize` tools by
+name, which removes their definitions from context. Artifacts would also upload workspace content
+to claude.ai, which the data egress policy rules out. A headless run's first request fell from
+36,244 to 23,591 tokens with only the `Artifact` change. Expected effect: about 16k fewer startup
+tokens (75.6k to about 60k) and about 4% lower cost. Undo by removing those entries.
 
 ## Auto-compact window trial
 
@@ -76,7 +100,8 @@ running keep their old window until restarted.
 
 1. it took effect: the median compaction happens at 215k–245k tokens (near 367k means something
    rewrote the per-model entries; find what before retrying);
-2. cost per request, compaction calls included, is no higher than the auto period's $0.101;
+2. cost per request, compaction calls included, is no higher than $0.097: the auto period's $0.101
+   less about 4% for the startup trim applied the same day;
 3. no session visibly lost context it needed after a compaction (note any that do).
 
 Otherwise set the per-model entries back to `"auto"`. Either way, record the result here.

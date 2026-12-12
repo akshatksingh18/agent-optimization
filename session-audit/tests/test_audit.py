@@ -170,6 +170,32 @@ class ContextTests(Base):
         self.assertGreater(r["cost_by_prompt_size"]["100-200k"], 0)
         self.assertGreater(r["read_cost_above"]["100k"], r["read_cost_above"]["150k"])
 
+    def test_startup_parts(self):
+        log = Log()
+        tools = [{"name": "Read", "description": "r" * 380}, {"name": "mcp__browser__click", "description": "b" * 560},
+                 {"name": "mcp__0a1b2c3d-1111-2222-3333-444455556666__x", "description": "c" * 60}]
+        log.add(type="api-request-shape", timestamp=ts(0), shape={"tools": tools, "system": [{"type": "text", "text": "s" * 1000}]})
+        claude_md = "Contents of C:/w/CLAUDE.md (project instructions)\n" + SECRET + "\n"
+        skills = "The following skills are available for use with the Skill tool:\n- a: " + "k" * 400 + "\n"
+        log.add(type="api-request-blob", message={"role": "user", "content": [{"type": "text", "text": SECRET + "\n" + claude_md + skills}]})
+        log.request(0, w1h=3_000).request(1, read=3_000, w1h=100)
+        # Later requests' shapes and blobs are not startup context.
+        log.add(type="api-request-blob", message={"role": "user", "content": "x" * 5_000})
+        log.write(self.root)
+        th = audit.parse_thread(next(self.root.rglob("*.jsonl")), "main")
+        parts = th.startup_parts
+        self.assertEqual(parts["system prompt"], 1000)
+        self.assertEqual(parts["CLAUDE.md chain"], len(claude_md))
+        self.assertEqual(parts["skill listing"], len(skills))
+        self.assertEqual(parts["other messages"], len(SECRET) + 1)
+        self.assertIn("MCP tools: browser", parts)
+        self.assertIn("MCP tools: account connector", parts)
+        r = self.report()["ALL"]
+        self.assertEqual(r["startup_parts_sessions"], 1)
+        total = sum(parts.values())
+        self.assertEqual(r["startup_parts_tokens_mean"]["system prompt"], round(1000 * 3_002 / total))
+        self.assertNotIn(SECRET, json.dumps(r) + self.markdown())
+
     def test_errors_counted(self):
         Log().request(0, w1h=10_000, tools=[("Bash", {"command": "x"})]).result(0, 0, 100, error=True) \
             .request(1, read=10_000).write(self.root)

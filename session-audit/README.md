@@ -40,6 +40,11 @@ project names and paths. Its reports still describe private work: keep them loca
 - **Carry cost:** the startup context (first request's prompt) and each tool result are written
   to cache once and read back by every later request until the next compaction. Tool results are
   sized at four characters per token.
+- **Startup parts:** Claude Code logs the first request's tool definitions and system prompt
+  (`api-request-shape`) and its opening messages (`api-request-blob`). Each tool, MCP server and
+  message part (`CLAUDE.md` chain, skill listing, deferred tool names, MCP server instructions) is
+  sized in characters and scaled to the request's logged prompt tokens. Only sizes are kept, and
+  sessions without these records are left out.
 - **Context-size ceiling:** the cache-read cost of every token beyond 100k or 150k, an upper bound
   on what compacting earlier could save (it ignores the summaries and rebuilds that would add).
 - **Repeated read:** the same file and range read again with no edit or compaction between.
