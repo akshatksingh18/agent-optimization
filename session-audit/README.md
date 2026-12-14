@@ -16,11 +16,10 @@ outside the window are dropped, and a session that began earlier adds no startup
 FILE` (default `~/.claude/settings.json`: its bare `permissions.deny` tool rules are checked against
 the newest logged tool list).
 
-`idle_guard.py` is a `UserPromptSubmit` hook built on the same transcripts: it pauses the first
-prompt once when a session of 100k+ tokens resumes after its prompt cache expired. Its docstring
-shows the settings entry; `../session-audit.md` records why and how it is installed.
-`startup_watch.py` is a `SessionStart` hook that tells the user once when the startup tool list
-gains a part of 500+ tokens or a denied tool still loads; it is built but not installed.
+`startup_watch.py` is an installed `SessionStart` hook that tells the user once when the startup
+tool list gains a part of 500+ tokens or a denied tool still loads. `idle_guard.py`, a
+`UserPromptSubmit` hook that paused the first prompt after a large session's cache expired, is not
+installed. Each docstring shows its settings entry; `../session-audit.md` records why.
 
 ## What it reads
 

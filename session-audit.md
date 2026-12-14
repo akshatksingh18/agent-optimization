@@ -4,8 +4,8 @@ Answers `tools.md`'s trigger "verified context/token waste across sessions" by m
 baseline first. The tool and its method are in `session-audit/README.md`; the figures below are
 aggregates only, with no project names or content.
 
-**Status:** Baseline measured; unused startup tools cut, idle-resume guard on, startup watch built and
-not installed. Compact window trial runs to December 26, 2026; shell-output filtering is ruled out.
+**Status:** Baseline measured; unused startup tools cut, startup watch on, idle-resume guard removed.
+Compact window trial runs to December 26, 2026; shell-output filtering is ruled out.
 
 ## Data
 
@@ -37,8 +37,8 @@ Cache hit ratio is 97%, compaction fires at a median of 231k tokens, and tool er
 1. **Don't resume a large context after a break of over an hour.** Resuming makes Claude Code write
    the whole prompt to the cache again: about $1.60 for 200k tokens, against about $0.60 for a fresh
    session's startup. Finish or hand over before a long break. After one, start a new session from
-   the owning docs or a short hand-over note. The idle-resume guard (below) now pauses the first
-   message to such a session once, as a reminder.
+   the owning docs or a short hand-over note when that is convenient; resuming is still fine when
+   the context is needed (the guard below was removed because the pause got in the way).
 2. **Keep sessions smaller by splitting work, not by compacting sooner.** Split unrelated tasks
    into their own sessions and `/clear` between them. Compaction only shrinks a session to about
    104k tokens (75k of startup plus a 29k summary) and rewrites that to the cache, so a window below
@@ -85,14 +85,14 @@ removing those entries.
 **Finding.** In the period, 109 requests resumed a main session of 100k+ tokens after its cache
 expired, and rewriting those caches cost $140 (about 11% of all cost). Below 100k, 39 more cost $45.
 
-**Change (installed December 11, 2026).** `session-audit/idle_guard.py` runs as a user-level
-`UserPromptSubmit` hook. When the session holds 100k+ tokens (`IDLE_GUARD_MIN_TOKENS`) and has been
+**Change (uninstalled December 13, 2026).** `session-audit/idle_guard.py` is a
+`UserPromptSubmit` hook. It was installed December 11 and removed from user settings December 13:
+pausing every resumed session interrupted work Akshat meant to continue, which cost more than the
+cache rewrite it saved. The code and tests stay for reference. When the session holds 100k+ tokens (`IDLE_GUARD_MIN_TOKENS`) and has been
 idle past its cache lifetime, it blocks the first prompt once with the size, idle time and rewrite
 cost, and suggests a new session; sending the message again goes through. It never blocks slash
 commands (so `/clear` and `/loop` work) or prompts that start with a tag (app events, subagent and
-session reports), and any error lets the prompt through. Verified by tests, by running the installed
-command on a synthetic idle transcript (blocked once, then allowed) and by a normal headless run.
-A real pause in the desktop app is not yet observed. Undo by removing the hook from user settings.
+session reports), and any error lets the prompt through.
 
 ## Startup watch
 
@@ -102,7 +102,7 @@ November 2 to December 11 the auditor's startup-change report shows the unused `
 the artifact server's tools (6.6k) from December 7; each was found only by measuring by hand. Deny
 rules can also fail silently, as the suggestion tools show.
 
-**Change (built December 12, 2026; not installed).** `session-audit/startup_watch.py` is a
+**Change (installed December 13, 2026).** `session-audit/startup_watch.py` is a user-level
 `SessionStart` hook. It compares the startup tool list of the newest other session with the parts
 seen at startup in the last 30 days, and shows a one-line notice to the user when a new part of
 500+ tokens appears, a known one grows by 1,000+ tokens, or a denied tool still loads in a session
@@ -111,8 +111,8 @@ records, and any error stays silent. Replayed over the period's 94 session start
 notices: `AskUserQuestion` and the artifact server on the days they arrived, plus three that come
 from the replay itself (its first list was a small headless one, and today's deny rules applied to
 older sessions). A headless run showed the notice in the transcript as a hook message and in no API
-request; a run takes about one second. Installing it is a user-settings change, so it waits for
-approval; the docstring shows the entry.
+request; a run takes about one second. Its first real run recorded 28 startup parts. Undo by
+removing the `SessionStart` entry from user settings.
 
 ## Auto-compact window trial
 
@@ -141,8 +141,7 @@ running keep their old window until restarted.
 1. it took effect: the median compaction happens at 215k–245k tokens (near 367k means something
    rewrote the per-model entries; find what before retrying);
 2. cost per request, compaction calls included, is no higher than $0.098: the auto period's $0.101
-   less about 3% for the startup trim applied the same day (the idle-resume guard may lower cost
-   further, so if this is the only criterion met, decide on 1 and the `--what-if` rows);
+   less about 3% for the startup trim applied the same day;
 3. no session visibly lost context it needed after a compaction (note any that do).
 
 Otherwise set the per-model entries back to `"auto"`. Either way, record the result here.

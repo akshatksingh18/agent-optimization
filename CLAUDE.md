@@ -5,7 +5,7 @@ on Windows 11: which optional tools are worth adopting, and experiments such as 
 cheaper model. Git `origin` is the private <https://github.com/akshatksingh18/agent-optimization>.
 
 **Status:** Research; no optional tool adopted (trials found no gain, router parked). Cost baseline
-measured, unused startup tools cut, idle-resume guard on; compact trial to Dec 26 (`session-audit.md`).
+measured, unused startup tools cut, startup watch on; compact trial to Dec 26 (`session-audit.md`).
 
 ## Files
 
@@ -18,9 +18,8 @@ measured, unused startup tools cut, idle-resume guard on; compact trial to Dec 2
 - `harness/` — reusable headless A/B trial runner, answer grader and tests; each trial keeps its
   `spec.json` beside its tasks. Read `harness/README.md` before running or planning a trial.
 - `session-audit.md` — measured baseline of where Claude Code's context cost goes and what to
-  change; `session-audit/` holds the local transcript auditor (`audit.py`), the idle-resume
-  guard hook (`idle_guard.py`), the startup-watch hook (`startup_watch.py`, not installed), their
-  README and tests.
+  change; `session-audit/` holds the local transcript auditor (`audit.py`), the startup-watch
+  hook (`startup_watch.py`), the uninstalled idle-resume guard (`idle_guard.py`), README and tests.
 - `.github/workflows/ci.yml` — runs the harness and session-audit tests on Linux.
 - `router/` — the agent work router experiment (plan, synthetic benchmark, measured results); read
   `router/CLAUDE.md` before resuming it.
