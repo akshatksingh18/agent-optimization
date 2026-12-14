@@ -2,7 +2,8 @@
 
 Akshat's research on making AI coding agents (Claude Code, Codex) cheaper, faster and more reliable
 on Windows 11: which optional tools are worth adopting, and experiments such as routing work to a
-cheaper model. Git `origin` is the private <https://github.com/akshatksingh18/agent-optimization>.
+cheaper model. Git `origin` is <https://github.com/akshatksingh18/agent-optimization>, public while
+Akshat's GitHub billing blocks private-repo Actions; make it private again once that is fixed.
 
 **Status:** Research; no optional tool adopted (trials found no gain, router parked). Cost baseline
 measured, unused startup tools cut, startup watch on; compact trial to Dec 26 (`session-audit.md`).

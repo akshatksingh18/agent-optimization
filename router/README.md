@@ -7,7 +7,7 @@ the primary agent focused on reasoning, edits and verification.
 being built (`bench/`, `results.md`). There is no executable
 prototype, installed plugin, provider account integration or measured saving in this repository.
 
-Part of the private <https://github.com/akshatksingh18/agent-optimization> repository, in `router/`.
+Part of the <https://github.com/akshatksingh18/agent-optimization> repository, in `router/`.
 
 ## The idea
 
