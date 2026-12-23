@@ -5,7 +5,7 @@ baseline first. The tool and its method are in `session-audit/README.md`; the fi
 aggregates only, with no project names or content.
 
 **Status:** Baseline measured; unused startup tools cut, startup watch on, idle-resume guard removed.
-Compact window trial runs to December 26, 2026; shell-output filtering is ruled out.
+Compact window trial runs to December 26, 2026 (260k ahead so far); idle compaction from 100k is next.
 
 ## Data
 
@@ -74,11 +74,9 @@ session over 96 desktop sessions:
 `Artifact`, `SuggestPluginInstall`, `SearchPlugins`, `SuggestSkills` and `mcp__visualize` tools by
 name. Artifacts would also upload workspace content to claude.ai, which the data egress policy
 rules out. A headless run's first request fell from 36,244 to 23,591 tokens with only the
-`Artifact` change. Tool lists logged since show the `Artifact`, artifact-server and `visualize`
-tools gone, but the three suggestion tools still load (the deny rules do not remove them; about
-2.0k tokens) and the artifact server's instructions still arrive (about 1.2k tokens). Expected
-effect: about 13k fewer startup tokens (75.6k to about 63k) and about 3% lower cost. Undo by
-removing those entries.
+`Artifact` change. Tool lists logged since show the `Artifact`, artifact-server, `visualize`
+and suggestion tools gone; the artifact server's instructions still arrive (about 1.2k tokens). The
+median startup fell from 75.5k to 58.7k tokens. Undo by removing those entries.
 
 ## Idle-resume guard
 
@@ -100,7 +98,7 @@ session reports), and any error lets the prompt through.
 November 2 to December 11 the auditor's startup-change report shows the unused `Artifact` tool
 (12.9k tokens) in 80 sessions until it was removed, `AskUserQuestion` (1.7k) from November 10 and
 the artifact server's tools (6.6k) from December 7; each was found only by measuring by hand. Deny
-rules can also fail silently, as the suggestion tools show.
+rules can also fail silently: the suggestion tools still loaded at first after they were denied.
 
 **Change (installed December 13, 2026).** `session-audit/startup_watch.py` is a user-level
 `SessionStart` hook. It compares the startup tool list of the newest other session with the parts
@@ -126,17 +124,30 @@ key, restored the 1M models' default window of about 400k. Comparing the two per
 | 260k | Nov 14 – Dec 2 | $0.091 | 159k | 23% |
 | auto (~400k) | Dec 3 – Dec 11 | $0.101 | 225k | 69% |
 
-The periods' work differs, so `--what-if` replays the auto period under other windows. Compared
-with its own 400k row, 260k is about 4% cheaper, 200k about the same, and 150k over 60% dearer
-(constant compaction). On the 260k period, 200k is 16% dearer. The simulation is rough: it holds the
-work constant and estimates the unlogged compaction calls from one session's cost record.
+The periods' work differs, so `--what-if` replays each period under other windows (cost change
+against what really happened):
+
+| Replayed period | 200k | 260k | 300k | 400k |
+| --- | --- | --- | --- | --- |
+| Dec 3–11, auto window, Opus 5.5 | -9% | -13% | -11% | -1% |
+| Dec 12–21, 260k window, mostly Opus 5.5 | +5% | +5% | +8% | +20% |
+| Dec 22–23, 260k window, Opus 5.6 | +28% | +3% | -1% | 0% |
+
+The row for the window in use shows the simulation's error: it lands within 5% of the real cost and
+15% of the real number of compactions, except for eight extra ones in the auto period. The simulation
+holds the work constant and estimates the unlogged compaction calls from one session's cost record.
+
+**Opus 5.6 needs a closer look at the check.** It adds about 12k tokens to the cache per request
+against 3k before, so sessions compact about every 20 requests instead of every 120, and a request
+costs about $0.16 instead of $0.07. Its two days are too few to choose between 260k and 400k. Compare
+cost per prompt as well as cost per request, because each request now does more.
 
 **Change (applied December 11, 2026).** Every `modelSettings` entry is now `autoCompactWindow:
 260000`, matching the top-level key; undo by setting them back to `"auto"`. Sessions already
 running keep their old window until restarted.
 
 **Success measure, fixed before the trial.** On December 26, run
-`python session-audit/audit.py --since 2026-12-12 --what-if 200k,260k,400k`. Keep 260k if:
+`python session-audit/audit.py --since 2026-12-12 --what-if 200k,260k,300k,400k --by day`. Keep 260k if:
 
 1. it took effect: the median compaction happens at 215k–245k tokens (near 367k means something
    rewrote the per-model entries; find what before retrying);
@@ -146,7 +157,26 @@ running keep their old window until restarted.
 
 Otherwise set the per-model entries back to `"auto"`. Either way, record the result here.
 
+## What starts the cost
+
+From December 12 to 23 (13,169 requests, $1,051), by what started the turn: prompts typed by the user
+51% ($1.72 each), schedules and loops 32% ($0.73 each, 461 of them), finished background tasks 13%
+($0.40 each) and messages from other sessions 1%. The five-hour usage limit was reached in 16
+separate windows and the weekly one once. A schedule in a large session is the costly case, because
+every wake-up reads the whole context: run it in a small session, or at an interval that matches how
+often there is something to do.
+
+## Next candidate: compact idle sessions from 100k
+
+Claude Code compacts an idle session just before its cache expires, from 200k tokens by default.
+`--idle-compact` estimates that starting at 100k (the lowest allowed) saves 1–2% more of the cost
+since December 12, counting the summaries of sessions nobody returned to. It never interrupts a prompt,
+unlike the removed guard. The setting is `env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: "100000"` in the
+user settings. Decide after the window trial ends, so that the two changes do not mix.
+
 ## Re-measure
 
-After a change has been in use for a few weeks, run `python session-audit/audit.py --since <date>`
-and compare these shares. Replace the figures above in place.
+After a change has been in use for a few weeks, run `python session-audit/audit.py --since <date>
+--compare <earlier since>:<until>`. Replace the figures above in place. Claude Code deletes old
+transcripts (30 days by default), so the baseline above can no longer be recomputed; keep a
+`--json --redact` report from before a change outside this repository.

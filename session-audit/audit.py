@@ -1,14 +1,16 @@
 """Audit local Claude Code session logs for avoidable context cost.
 
 Reads ~/.claude/projects/**/*.jsonl (main sessions and their subagents) and reports, per project
-and overall: spend, cache hit ratio, startup context and its parts, startup changes and denied tools that
+and overall: spend, what started the turns (you, a schedule, another session), effort and skills, usage
+limits reached, cache hit ratio, startup context and its parts, startup changes and denied tools that
 still load, cache rebuilds and their likely causes, compactions, repeated file reads, the largest tool
-outputs, shell output by program and tool errors. It reads token counts, tool and program names, sizes
-and file paths only; it never prints message text, commands' arguments or file contents.
+outputs, shell output by program and tool errors. It reads token counts, tool, skill and program names,
+sizes and file paths only; it never prints message text, commands' arguments or file contents.
 Standard library only.
 
     python session-audit/audit.py [--root DIR] [--since DATE] [--until DATE] [--project SUBSTR]
-                                  [--json] [--redact] [--show-paths] [--top N] [--settings FILE]
+                                  [--by day|week] [--compare SINCE:UNTIL] [--what-if WINDOWS] [--idle-compact SIZES]
+                                  [--json] [--redact] [--show-paths] [--top N] [--settings FILE] [--workers N]
 """
 from __future__ import annotations
 
@@ -19,30 +21,39 @@ import os
 import re
 import sys
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from itertools import repeat
 from pathlib import Path
 
 # Published API prices in dollars per million tokens: (input, output, cache read). Cache writes cost
 # 1.25x input (five-minute TTL) or 2x input (one-hour TTL). Verified against Claude Code's own logged
-# cost for claude-opus-5-5 (exact); the others are the published list prices. On a subscription these
-# are API-equivalent figures, not a bill.
+# cost for claude-opus-5-5 (exact); the others are the published list prices
+# (platform.claude.com/docs/en/about-claude/pricing). On a subscription these are API-equivalent
+# figures, not a bill. Newest first within a family: a model missing here is priced as the first of its family.
 PRICES = {
     "claude-fable-5-2": (8.0, 40.0, 0.20),
-    "claude-fable-5-1": (10.0, 50.0, 1.00),
+    "claude-fable-5-1": (10.0, 50.0, 0.25),
+    "claude-fable-5": (10.0, 50.0, 1.00),
+    "claude-opus-5-6": (4.0, 20.0, 0.20),
     "claude-opus-5-5": (4.0, 20.0, 0.20),
     "claude-opus-5": (5.0, 25.0, 0.50),
     "claude-opus-4-8": (5.0, 25.0, 0.50),
     "claude-opus-4-7": (5.0, 25.0, 0.50),
     "claude-opus-4-6": (5.0, 25.0, 0.50),
+    "claude-opus-4-5": (5.0, 25.0, 0.50),
+    "claude-sonnet-5-6": (2.0, 10.0, 0.10),
     "claude-sonnet-5-5": (2.0, 10.0, 0.10),
     "claude-sonnet-5": (2.0, 10.0, 0.20),
     "claude-sonnet-4-6": (3.0, 15.0, 0.30),
+    "claude-sonnet-4-5": (3.0, 15.0, 0.30),
     "claude-haiku-5-5": (0.10, 0.50, 0.01),
     "claude-haiku-4-5": (1.0, 5.0, 0.10),
 }
 HAIKU_LONG = {"claude-haiku-5-5": (100_000, 5.0)}  # prompts above this many tokens cost this multiple
 FAST_MULTIPLIER = 2.0
+DEFAULT_MODEL = "claude-opus-5-6"  # prices a model whose name matches no family
 # The summary call behind each compaction is not written to the transcript. Claude Code's own cost
 # record for a compacting session shows it reading about 2.5x the pre-compaction context from cache
 # and writing about 3,000 output tokens (calibrated on one session, so treat it as a rough estimate).
@@ -72,11 +83,26 @@ SHELL_SETUP = {"cd", "set", "export", "source", ".", "pushd", "popd", "set-locat
 SHELL_PREFIX = {"do", "then", "else", "{", "(", "!", "&", "time", "exec"}  # dropped before the program name
 TOOL_CHARS_PER_TOKEN = 2.9  # measured on Claude Code's tool definitions
 SUBCOMMAND_PROGRAMS = {"git", "gh", "npm", "npx", "cargo", "dotnet", "docker", "claude"}
+# Who or what started a turn, from the transcript's `turnOrigin` (older records: `origin.kind`).
+TURN_STARTERS = {"human": "you", "scheduled": "schedule or loop", "task_notification": "background task finished",
+                 "task-notification": "background task finished", "peer": "another session",
+                 "host_synthetic": "the app", "system": "the app", "sdk": "script"}
+PARALLEL_MIN_BYTES = 20_000_000  # below this, starting worker processes costs more than it saves
+IDLE_COMPACT_DEFAULT = 200_000  # Claude Code compacts an idle session from this size (env CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS)
 STARTUP_CHANGE_MIN_TOKENS = 500  # smaller startup parts that appear or go are not reported
 TRANSIENT_PARTS = ("other messages", "environment and git status", "MCP servers still connecting")
 
 
 # ---------------------------------------------------------------- data
+
+
+def priced_as(model: str) -> str:
+    """The PRICES entry used for a model: itself, else the newest listed model of its family."""
+    model = re.sub(r"(\[1m\]|-\d{8})$", "", model)
+    if model in PRICES:
+        return model
+    family = re.match(r"claude-[a-z]+-", model)
+    return next((m for m in PRICES if family and m.startswith(family[0])), DEFAULT_MODEL)
 
 
 @dataclass
@@ -90,6 +116,10 @@ class Request:
     output: int
     after_compact: bool = False
     speed: str = "standard"
+    starter: str = "not recorded"  # what started the turn this request belongs to
+    effort: str = "not recorded"
+    skill: str | None = None
+    auto_compacted_from: int = 0  # context size when auto-compaction ran just before this request, else 0
 
     @property
     def prompt(self) -> int:
@@ -102,9 +132,10 @@ class Request:
     @property
     def rates(self) -> dict:
         """Dollars per token for each token class of this request."""
-        inp, out, read = PRICES.get(self.model, (0.0, 0.0, 0.0) if self.model == "<synthetic>" else PRICES["claude-opus-5-5"])
+        name = priced_as(self.model)
+        inp, out, read = (0.0, 0.0, 0.0) if self.model == "<synthetic>" else PRICES[name]
         mult = FAST_MULTIPLIER if self.speed == "fast" else 1.0
-        limit = HAIKU_LONG.get(self.model)
+        limit = HAIKU_LONG.get(name)
         if limit and self.prompt > limit[0]:
             mult *= limit[1]
         m = mult / 1e6
@@ -142,6 +173,8 @@ class Thread:
     shell_output_chars: Counter = field(default_factory=Counter)  # shell program -> output characters
     last_tools: tuple[float, dict[str, int]] | None = None  # newest logged tool list: (time, name -> characters)
     first_ts: float | None = None
+    turns: Counter = field(default_factory=Counter)  # what started a turn -> prompts
+    limit_hits: set[tuple[str, int]] = field(default_factory=set)  # (limit type, reset time) of refused requests
 
 
 # ---------------------------------------------------------------- parsing
@@ -181,6 +214,19 @@ def tool_part(name: str) -> str:
         server = name.split("__")[1] if name.count("__") >= 2 else name[5:]
         return "MCP tools: " + ("account connector" if CONNECTOR_ID.match(server) else server)
     return "tool: " + name
+
+
+def turn_starter(ev: dict) -> str | None:
+    """What started a turn, when this user record is a prompt; None for tool results and app notes."""
+    if ev.get("isCompactSummary"):
+        return None
+    kind = ev.get("turnOrigin")
+    if not isinstance(kind, str):
+        origin = ev.get("origin")
+        kind = origin.get("kind") if isinstance(origin, dict) else None
+        if kind is None:
+            return None
+    return TURN_STARTERS.get(kind, str(kind))
 
 
 def shell_program(command: str) -> str:
@@ -236,8 +282,9 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
     cwd = None
     session = path.stem
     th = Thread(session=session, project="", kind=kind)
-    compact_pending = False
-    compact_marks: set[str] = set()
+    compact_pending = None  # context size at a compaction no request has followed yet (0 unless automatic)
+    starter = "not recorded"
+    compact_marks: dict[str, int] = {}
     for line in lines(path):
         try:
             ev = json.loads(line)
@@ -252,8 +299,19 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
         ts = parse_ts(ev.get("timestamp"))
         if ts and th.first_ts is None:
             th.first_ts = ts
+        # Tracked before the window filter: a turn can start before the window and run into it.
+        content = (ev.get("message") or {}).get("content") if t == "user" else None
+        prompt = t == "user" and not (isinstance(content, list) and any(
+            isinstance(c, dict) and c.get("type") == "tool_result" for c in content))
+        started_by = turn_starter(ev) if prompt and kind == "main" else None
+        starter = started_by or starter
         if ts is not None and ((since is not None and ts < since) or (until is not None and ts >= until)):
             continue
+        if started_by:
+            th.turns[started_by] += 1
+        quota = ev.get("quotaLimits")
+        if isinstance(quota, dict) and quota.get("status") == "rejected" and isinstance(quota.get("resetsAt"), (int, float)):
+            th.limit_hits.add((str(quota.get("rateLimitType") or "unknown"), int(quota["resetsAt"])))
         if t == "api-request-shape" and ts is not None:
             tools = [x for x in (ev.get("shape") or {}).get("tools") or [] if isinstance(x, dict)]
             th.last_tools = (ts, {str(x.get("name", "?")): len(json.dumps(x)) for x in tools})
@@ -275,8 +333,9 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
         elif t == "system" and ev.get("subtype") == "compact_boundary":
             meta = ev.get("compactMetadata") or {}
             th.compactions.append({"pre": meta.get("preTokens"), "post": meta.get("postTokens"),
-                                   "trigger": meta.get("trigger")})
-            compact_pending = True
+                                   "trigger": meta.get("trigger"), "ts": ts,
+                                   "model": usage_by_req[order[-1]][1]["model"] if order else None})
+            compact_pending = int(meta.get("preTokens") or 0) if meta.get("trigger") == "auto" else 0
             seen_reads.clear()  # re-reading after a compaction restores lost context; not waste
         elif t == "assistant":
             msg = ev.get("message") or {}
@@ -285,10 +344,13 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
             if isinstance(u, dict) and rid:
                 if rid not in usage_by_req:
                     order.append(rid)
-                    if compact_pending:
-                        compact_marks.add(rid)
-                        compact_pending = False
-                usage_by_req[rid] = (u, {"ts": ts, "model": msg.get("model", "?"), "speed": u.get("speed") or "standard"})
+                    if compact_pending is not None:
+                        compact_marks[rid] = compact_pending
+                        compact_pending = None
+                usage_by_req[rid] = (u, {"ts": ts, "model": msg.get("model", "?"), "speed": u.get("speed") or "standard",
+                                         "starter": "subagents" if kind == "subagent" else starter,
+                                         "effort": str(ev.get("effort") or "not recorded"),
+                                         "skill": ev.get("attributionSkill")})
             for c in msg.get("content") or []:
                 if isinstance(c, dict) and c.get("type") == "tool_use":
                     name = c.get("name", "?")
@@ -333,7 +395,8 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
             w5 += total_w - w5 - w1
         th.requests.append(Request(meta["ts"], meta["model"], int(u.get("input_tokens") or 0),
                                    int(u.get("cache_read_input_tokens") or 0), w5, w1,
-                                   int(u.get("output_tokens") or 0), rid in compact_marks, meta["speed"]))
+                                   int(u.get("output_tokens") or 0), rid in compact_marks, meta["speed"],
+                                   meta["starter"], meta["effort"], meta["skill"], compact_marks.get(rid, 0)))
     return th if th.requests else None
 
 
@@ -345,15 +408,47 @@ def find_threads(root: Path) -> list[tuple[Path, str]]:
     return out
 
 
+def load_threads(root: Path, since: float | None, until: float | None, project: str | None = None,
+                 workers: int | None = None) -> list[Thread]:
+    """Parse every transcript with activity in the window, in parallel when there is much to read."""
+    jobs = []
+    for path, kind in find_threads(root):
+        try:
+            info = path.stat()
+        except OSError:
+            continue
+        if since is None or info.st_mtime >= since:  # a file last written before the window has nothing in it
+            jobs.append((info.st_size, path, kind))
+    jobs.sort(key=lambda j: -j[0])  # largest first, so no worker is left with a big file at the end
+    paths, kinds = [j[1] for j in jobs], [j[2] for j in jobs]
+    workers = min(4, os.cpu_count() or 1) if workers is None else workers
+    if workers > 1 and sum(j[0] for j in jobs) >= PARALLEL_MIN_BYTES:
+        with ProcessPoolExecutor(workers) as pool:
+            parsed = list(pool.map(parse_thread, paths, kinds, repeat(since), repeat(until)))
+    else:
+        parsed = [parse_thread(p, k, since, until) for p, k in zip(paths, kinds)]
+    threads = [th for _, th in sorted(zip(map(str, paths), parsed), key=lambda x: x[0]) if th]
+    # Subagent threads belong to the project of their parent session folder.
+    by_session = {t.session: t.project for t in threads if t.kind == "main"}
+    for t in threads:
+        if t.kind == "subagent":
+            t.project = by_session.get(t.session, t.project)
+    return [t for t in threads if not project or project.lower() in t.project.lower()]
+
+
 # ---------------------------------------------------------------- analysis
 
 
 def rebuilds(th: Thread) -> list[dict]:
-    """Requests after the first that rewrote most of the prompt into cache, with a likely cause."""
+    """Requests after the first that wrote again what the cache already held, with a likely cause.
+
+    Only tokens the previous request had sent count: a small prompt that grows by a large tool result
+    writes mostly new tokens, which is not a rebuild."""
     out = []
     ttl = 3600 if any(r.write1h for r in th.requests) else 300
     for prev, r in zip(th.requests, th.requests[1:]):
-        if r.written < REBUILD_MIN_TOKENS or r.written < REBUILD_MIN_SHARE * r.prompt:
+        again = r.written if r.after_compact else min(r.written, max(0, prev.prompt - r.read))
+        if again < REBUILD_MIN_TOKENS or r.written < REBUILD_MIN_SHARE * r.prompt:
             continue
         gap = (r.ts - prev.ts) if (r.ts and prev.ts) else None
         if r.after_compact:
@@ -367,8 +462,8 @@ def rebuilds(th: Thread) -> list[dict]:
         else:
             cause = "unexplained"
         # Extra cost over reading the same tokens from a warm cache.
-        out.append({"cause": cause, "tokens": r.written, "gap_s": gap,
-                    "extra_cost": r.written * (r.write_rate - r.rates["read"])})
+        out.append({"cause": cause, "tokens": again, "gap_s": gap, "ts": r.ts,
+                    "extra_cost": again * (r.write_rate - r.rates["read"])})
     return out
 
 
@@ -411,14 +506,21 @@ def carry_costs(th: Thread) -> tuple[float, float, Counter]:
 COMPACT_RESERVE = 33_000  # Claude Code compacts this far below the window (228k at 260k, 367k at 400k)
 
 
+def compaction_call(tokens: int, r: Request) -> float:
+    """Estimated cost of the unlogged summary call for a context of `tokens`."""
+    return tokens * COMPACT_READ_PASSES * r.rates["read"] + COMPACT_OUTPUT_TOKENS * r.rates["output"]
+
+
 def what_if(threads: list[Thread], window: int) -> dict:
     """Replay each thread as if auto-compaction used `window`; a rough estimate, not a measurement.
 
     The simulated context grows by the same tokens as the real one. Past `window - COMPACT_RESERVE`
     it is compacted to the median real post-compaction prompt, which costs an estimated summary
-    call plus a cache write of that prompt. Tokens the real request carried beyond the simulated
-    context are refunded at the read price, or the write price when the real request rebuilt its
-    cache. It assumes the work itself (output, tool calls, re-reads after compaction) is unchanged.
+    call plus a cache write of that prompt. Real automatic compactions are taken out: their summary
+    call and cache write are refunded and the context keeps growing. Compactions the user asked for
+    stay. A context larger or smaller than the real one is charged or refunded at the read price, or
+    the write price when the real request rebuilt its cache. It assumes the work itself (output, tool
+    calls, re-reads after compaction) is unchanged.
     """
     posts = sorted(r.prompt for t in threads for r in t.requests if r.after_compact)
     post = posts[len(posts) // 2] if posts else 100_000
@@ -428,23 +530,109 @@ def what_if(threads: list[Thread], window: int) -> dict:
     for th in threads:
         size = prev = None
         for r in th.requests:
-            real += r.cost
-            if size is None or r.after_compact:
-                size = r.prompt if size is None else min(size, r.prompt)
+            cost = r.cost + (compaction_call(r.auto_compacted_from, r) if r.auto_compacted_from else 0.0)
+            real += cost
+            rate = r.write_rate if r.written >= REBUILD_MIN_SHARE * r.prompt else r.rates["read"]
+            if size is None:
+                size = r.prompt
+            elif r.auto_compacted_from:
+                size += max(0, r.auto_compacted_from - prev)
+                cost = r.cost - r.written * (r.write_rate - r.rates["read"])  # the same prompt, still cached
+                rate = r.rates["read"]
+            elif r.after_compact:
+                size = min(size, r.prompt)
             else:
                 size += max(0, r.prompt - prev)
             prev = r.prompt
-            extra = 0.0
             if size > trigger and size > post:
-                extra = (size * COMPACT_READ_PASSES * r.rates["read"] + COMPACT_OUTPUT_TOKENS * r.rates["output"]
-                         + post * r.write_rate)
+                cost += compaction_call(size, r) + post * (r.write_rate - rate)
                 size = post
                 compactions += 1
-            excess = max(0, r.prompt - size)
-            rebuilt = r.written >= REBUILD_MIN_SHARE * r.prompt
-            simulated += r.cost + extra - excess * (r.write_rate if rebuilt else r.rates["read"])
+            simulated += cost + (size - r.prompt) * rate
     return {"window": window, "change": share(simulated - real, real), "compactions": compactions,
             "post_compaction_prompt": post}
+
+
+def idle_compaction(threads: list[Thread], sizes: list[int]) -> dict:
+    """Estimate compacting idle sessions from each context size, just before their cache expires.
+
+    A session that comes back pays for the summary and a cache write of the compacted prompt instead of
+    a write of the whole prompt, then reads the smaller prompt until its next compaction. One that never
+    comes back pays for the summary with nothing in return. Replays only pauses that were not compacted.
+    """
+    posts = sorted(r.prompt for t in threads for r in t.requests if r.after_compact)
+    post = posts[len(posts) // 2] if posts else 100_000
+    total = sum(r.cost for t in threads for r in t.requests)
+    end = max((r.ts for t in threads for r in t.requests if r.ts), default=0)
+    pauses = []  # (context size, saving)
+    for t in threads:
+        if t.kind != "main" or not any(r.write1h for r in t.requests):
+            continue  # idle compaction applies only to the one-hour cache
+        ends = segments(t)
+        idle = {x["ts"] for x in rebuilds(t) if x["cause"] == "idle past cache TTL"}
+        for i, (prev, r) in enumerate(zip(t.requests, t.requests[1:]), 1):
+            if r.ts in idle and prev.prompt > post:
+                smaller = prev.prompt - post
+                later = sum(x.rates["read"] for x in t.requests[i + 1:ends[i]])
+                pauses.append((prev.prompt, smaller * (r.write_rate + later) - compaction_call(prev.prompt, prev), True))
+        last = t.requests[-1]
+        if last.ts and end - last.ts > 3600:
+            pauses.append((last.prompt, -compaction_call(last.prompt, last), False))
+    rows = []
+    for size in sizes:
+        hit = [p for p in pauses if p[0] >= size]
+        rows.append({"from_tokens": size, "resumed": sum(p[2] for p in hit), "never_resumed": sum(not p[2] for p in hit),
+                     "change": share(-sum(p[1] for p in hit), total)})
+    return {"rows": rows, "post_compaction_prompt": post}
+
+
+def periods(threads: list[Thread], by: str) -> list[dict]:
+    """Main figures per UTC day, or per week starting Monday."""
+    def key(ts: float) -> str:
+        d = datetime.fromtimestamp(ts, timezone.utc).date()
+        return str(d - timedelta(days=d.weekday()) if by == "week" else d)
+    rows: dict[str, Counter] = defaultdict(Counter)
+    sessions: dict[str, set] = defaultdict(set)
+    for t in threads:
+        for r in t.requests:
+            if r.ts:
+                row = rows[key(r.ts)]
+                row.update(requests=1, cost=r.cost, prompt=r.prompt, read=r.read)
+                sessions[key(r.ts)].add(t.session)
+                if r.starter == "schedule or loop":
+                    row["scheduled"] += r.cost
+        for x in rebuilds(t):
+            if x["ts"] and x["cause"] != "compaction":
+                rows[key(x["ts"])]["rebuild"] += x["extra_cost"]
+        for c in t.compactions:
+            if c["ts"]:
+                rows[key(c["ts"])]["compactions"] += 1
+    return [{"period": k, "sessions": len(sessions[k]), "requests": v["requests"], "cost_usd": round(v["cost"], 2),
+             "cost_per_request": round(v["cost"] / v["requests"], 4), "prompt_tokens_mean": round(v["prompt"] / v["requests"]),
+             "cache_hit_ratio": share(v["read"], v["prompt"]), "rebuild_share": share(v["rebuild"], v["cost"]),
+             "scheduled_share": share(v["scheduled"], v["cost"]), "compactions": v["compactions"]}
+            for k, v in sorted(rows.items()) if v["requests"]]
+
+
+COMPARED = [("cost_usd", "Cost, $", ",.2f"), ("requests", "Requests", ",.0f"), ("cost_per_request", "$ per request, compaction calls included", ".4f"),
+            ("prompt_tokens_mean", "Mean prompt tokens", ",.0f"), ("startup_tokens_median", "Startup tokens, median", ",.0f"),
+            ("cache_hit_ratio", "Cache hit ratio", ".1%"), ("large_prompt_share", "Cost of requests at 200k+ tokens", ".1%"),
+            ("avoidable_rebuild_share", "Cache rebuilds except compaction", ".1%"),
+            ("compactions", "Compactions", ",.0f"), ("compaction_pre_tokens_median", "Compaction at, median tokens", ",.0f")]
+
+
+def compare(now: dict, before: dict) -> list[dict]:
+    """The COMPARED figures of two reports side by side; `change` is relative, or in points for shares."""
+    def figures(row: dict) -> dict:
+        return row | {"large_prompt_share": row["cost_by_prompt_size"]["200k+"], "avoidable_rebuild_share": sum(
+            v or 0 for k, v in row["rebuild_share_of_cost"].items() if k != "compaction")}
+    a, b = figures(before), figures(now)
+    rows = []
+    for key, name, fmt in COMPARED:
+        x, y = a.get(key), b.get(key)
+        change = None if x is None or y is None else (y - x if fmt.endswith("%") else share(y - x, x))
+        rows.append({"figure": name, "before": x, "now": y, "change": change, "format": fmt})
+    return rows
 
 
 CONTEXT_CAPS = (100_000, 150_000)
@@ -479,6 +667,15 @@ def summarize(threads: list[Thread], show_paths: bool, top: int) -> dict:
             calls.update(t.tool_calls)
             errors.update(t.tool_errors)
         comp = [c for t in ths for c in t.compactions]
+        turns, by_starter, by_effort, by_skill = Counter(), Counter(), Counter(), Counter()
+        for t in ths:
+            turns.update(t.turns)
+        for r in reqs:
+            by_starter[r.starter] += r.cost
+            by_effort[r.effort] += r.cost
+            if r.skill:
+                by_skill[r.skill] += r.cost
+        limits = {x for t in ths for x in t.limit_hits}
         startup_cost, per_1k, tool_cost = 0.0, 0.0, Counter()
         for t in ths:
             sc, p1k, tc = carry_costs(t)
@@ -502,7 +699,7 @@ def summarize(threads: list[Thread], show_paths: bool, top: int) -> dict:
             scale = t.requests[0].prompt / sum(t.startup_parts.values())
             for k, v in t.startup_parts.items():
                 part_tokens[k] += v * scale / len(measured)
-        unpriced = sorted({r.model for r in reqs if r.model not in PRICES and r.model != "<synthetic>"})
+        unpriced = sorted({r.model for r in reqs if priced_as(r.model) not in r.model and r.model != "<synthetic>"})
         row = {
             "sessions": len(mains),
             "subagent_threads": len(ths) - len(mains),
@@ -519,6 +716,12 @@ def summarize(threads: list[Thread], show_paths: bool, top: int) -> dict:
                 "subagents": share(sum(r.cost for t in ths if t.kind == "subagent" for r in t.requests), cost),
             },
             "cost_by_model": {m: share(c, cost) for m, c in Counter({m: sum(r.cost for r in reqs if r.model == m) for m in {r.model for r in reqs}}).most_common(top)},
+            "cost_by_turn_starter": {k: share(v, cost) for k, v in by_starter.most_common(top)},
+            "turns": dict(turns.most_common(top)),
+            "cost_per_turn": {k: round(by_starter[k] / v, 2) for k, v in turns.most_common(top)},
+            "cost_by_effort": {k: share(v, cost) for k, v in by_effort.most_common(top)},
+            "cost_by_skill": {k: share(v, cost) for k, v in by_skill.most_common(top)},
+            "usage_limits_reached": dict(Counter(k for k, _ in limits).most_common()),
             "cache_hit_ratio": share(reads, prompt),
             "startup_tokens_median": median(startup),
             "startup_tokens_max": max(startup) if startup else None,
@@ -539,6 +742,8 @@ def summarize(threads: list[Thread], show_paths: bool, top: int) -> dict:
             "compactions": len(comp),
             "compaction_post_tokens_median": median([c["post"] for c in comp if isinstance(c.get("post"), int)]),
             "compaction_pre_tokens_median": median([c["pre"] for c in comp if isinstance(c.get("pre"), int)]),
+            "compaction_pre_tokens_by_model": {m: median([c["pre"] for c in comp if c["model"] == m and isinstance(c.get("pre"), int)])
+                                               for m in sorted({c["model"] for c in comp if c["model"]})},
             "repeated_reads": len(rep),
             "repeated_read_tokens": sum(sz for _, sz in rep) // CHARS_PER_TOKEN,
             "tool_output_tokens_by_tool": {k: v // CHARS_PER_TOKEN for k, v in out_chars.most_common(top)},
@@ -546,7 +751,7 @@ def summarize(threads: list[Thread], show_paths: bool, top: int) -> dict:
             "big_outputs_by_tool": dict(Counter(n for t in ths for n, _ in t.big_outputs).most_common(top)),
             "tool_calls": dict(calls.most_common(top)),
             "tool_errors": {k: f"{v}/{calls[k]}" for k, v in errors.most_common(top)},
-            "unpriced_models": unpriced,
+            "unpriced_models": {m: priced_as(m) for m in unpriced},
         }
         if show_paths:
             row["most_reread_paths"] = dict(Counter(p for p, _ in rep).most_common(top))
@@ -557,6 +762,29 @@ def summarize(threads: list[Thread], show_paths: bool, top: int) -> dict:
 def denied(name: str, rules: list[str]) -> bool:
     """True when a bare permissions.deny rule names this tool or its MCP server."""
     return any(name == r or (r.startswith("mcp__") and name.startswith(r + "__")) for r in rules)
+
+
+def window_drift(settings: Path, threads: list[Thread]) -> list[dict]:
+    """Models whose automatic compactions do not happen where the settings say they should.
+
+    A per-model `modelSettings.<model>.autoCompactWindow` wins over the top-level key, and Claude Code
+    can add such an entry itself, so a configured window can stop applying without notice."""
+    try:
+        data = json.loads(settings.read_text(encoding="utf-8-sig"))
+        models = data.get("modelSettings") or {}
+        out = []
+        sizes: dict[str, list[int]] = defaultdict(list)
+        for t in threads:
+            for c in t.compactions:
+                if c["model"] and c["trigger"] == "auto" and isinstance(c["pre"], int):
+                    sizes[c["model"]].append(c["pre"])
+        for model, pre in sorted(sizes.items()):
+            window = (models.get(model) or {}).get("autoCompactWindow", data.get("autoCompactWindow"))
+            if isinstance(window, int) and abs(median(pre) - (window - COMPACT_RESERVE)) > 0.1 * window:
+                out.append({"model": model, "window": window, "compacts_at": round(median(pre)), "compactions": len(pre)})
+        return out
+    except (OSError, ValueError, AttributeError):
+        return []
 
 
 def deny_rules(settings: Path) -> list[str]:
@@ -652,6 +880,11 @@ def markdown(report: dict) -> str:
          f"uncached input {pct(s['uncached_input'])}; subagents {pct(s['subagents'])}. By model: {listing(a['cost_by_model'], pct)}.",
          f"- By prompt size when sent: {listing(a['cost_by_prompt_size'], pct)}. Peak prompt {num(a['peak_prompt_tokens'])} "
          f"tokens; median {num(a['requests_per_session_median'])} requests per session.",
+         f"- By what started the turn: " + (", ".join(
+             k + f" {pct(v)}" + (f" ({num(a['turns'][k])} prompts, ${a['cost_per_turn'][k]:,.2f} each)" if a["turns"].get(k) else "")
+             for k, v in a["cost_by_turn_starter"].items()) or "none") + ".",
+         f"- By effort: {listing(a['cost_by_effort'], pct)}. Requests made under a skill: {listing(a['cost_by_skill'], pct)}.",
+         f"- Usage limits reached (separate windows): {listing(a['usage_limits_reached'], str)}.",
          f"- Cache hit ratio {pct(a['cache_hit_ratio'])}. Cache reads of context beyond "
          + ", ".join(f"{k} {pct(v)}" for k, v in a["read_cost_above"].items())
          + " of cost: the most that keeping sessions below that size could save.", "",
@@ -680,18 +913,45 @@ def markdown(report: dict) -> str:
                    sorted(a["rebuilds"].items(), key=lambda kv: -kv[1])) or "none"
     L += [f"- Cache rebuilds and their extra cost: {rb}.",
           f"- Compactions: {a['compactions']} (median {num(a['compaction_pre_tokens_median'])} tokens before, "
-          f"{num(a['compaction_post_tokens_median'])} after).",
+          f"{num(a['compaction_post_tokens_median'])} after). Median size before, by model: "
+          f"{listing(a['compaction_pre_tokens_by_model'], num)}.",
           f"- Repeated file reads (same range, no edit or compaction between): {a['repeated_reads']}, about "
           f"{num(a['repeated_read_tokens'])} tokens.",
           f"- Tool errors (failed/calls): {listing(a['tool_errors'], str)}."]
     if a["unpriced_models"]:
-        L.append(f"- Priced at Opus 5.5 rates (no list price here): {', '.join(a['unpriced_models'])}.")
+        L.append("- No list price here, so priced as another model: "
+                 + ", ".join(f"{k} as {v}" for k, v in a["unpriced_models"].items()) + ".")
+    for d in a.get("window_drift") or []:
+        L.append(f"- Check the settings: {d['model']} compacts at about {num(d['compacts_at'])} tokens, but a "
+                 f"{num(d['window'])} window should compact at about {num(d['window'] - COMPACT_RESERVE)}.")
     if a.get("what_if"):
         L.append("- Simulated auto-compact windows (cost change, simulated compactions): " + ", ".join(
             f"{w['window'] // 1000}k {w['change'] * 100:+.0f}% ({w['compactions']})" for w in a["what_if"])
-            + f"; compaction resets to about {num(a['what_if'][0]['post_compaction_prompt'])} tokens. Rough: compare rows with each other, not with zero.")
+            + f"; compaction resets to about {num(a['what_if'][0]['post_compaction_prompt'])} tokens. "
+            "Rough: the row for the window in use shows "
+            f"the error (it should read 0% and {num(a['compactions'])} compactions).")
+    if a.get("idle_compaction"):
+        ic = a["idle_compaction"]
+        L.append("- Compacting idle sessions before their cache expires (estimated cost change, sessions that came back / did not): "
+                 + ", ".join(f"from {x['from_tokens'] // 1000}k {(x['change'] or 0) * 100:+.1f}% ({x['resumed']}/{x['never_resumed']})"
+                             for x in ic["rows"])
+                 + f"; Claude Code does this by default from {IDLE_COMPACT_DEFAULT // 1000}k while the computer is awake.")
     if a.get("most_reread_paths"):
         L.append(f"- Most re-read paths: {listing(a['most_reread_paths'], str)}.")
+    if a.get("compare"):
+        L += ["", f"## Compared with {a['compare']['window']}", "", "| | Before | Now | Change |", "| --- | --- | --- | --- |"]
+        for x in a["compare"]["rows"]:
+            show = lambda v: "–" if v is None else format(v, x["format"])
+            points = " points" if x["format"].endswith("%") else "%"
+            L.append(f"| {x['figure']} | {show(x['before'])} | {show(x['now'])} | "
+                     + ("–" if x["change"] is None else f"{x['change'] * 100:+.1f}{points}") + " |")
+    if a.get("periods"):
+        L += ["", f"## By {a['periods']['by']} (UTC)", "",
+              "| Start | Sessions | Requests | Cost | $/request | Mean prompt | Hit ratio | Rebuilds | Scheduled | Compactions |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        L += [f"| {x['period']} | {x['sessions']} | {num(x['requests'])} | ${x['cost_usd']:,.2f} | {x['cost_per_request']:.3f} | "
+              f"{num(x['prompt_tokens_mean'])} | {pct(x['cache_hit_ratio'])} | {pct(x['rebuild_share'])} | {pct(x['scheduled_share'])} | "
+              f"{x['compactions']} |" for x in a["periods"]["rows"]]
     L += ["", "## By project", "",
           "| Project | Sessions | Cost | Hit ratio | Startup median | Over 100k | Rebuilds | Compactions |",
           "| --- | --- | --- | --- | --- | --- | --- | --- |"]
@@ -701,13 +961,23 @@ def markdown(report: dict) -> str:
         over = sum(v or 0 for k, v in r["cost_by_prompt_size"].items() if k in ("100-200k", "200k+"))
         L.append(f"| {name} | {r['sessions']} | ${r['cost_usd']:,.2f} | {pct(r['cache_hit_ratio'])} | "
                  f"{num(r['startup_tokens_median'])} | {pct(over)} | {sum(r['rebuilds'].values())} | {r['compactions']} |")
-    L += ["", "A rebuild is a request after the first that wrote at least half its prompt (and 10,000+ tokens) to "
-          "cache; its extra cost is the write price minus the warm-cache read price. Tool output tokens are "
+    L += ["", "A rebuild is a request that wrote 10,000+ tokens the previous request had already sent, and at least "
+          "half its prompt, to cache; its extra cost is the write price minus the warm-cache read price. Tool output tokens are "
           "estimated at four characters per token."]
     return "\n".join(L)
 
 
+def day_start(value: str) -> float:
+    return datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
+
+
+def token_sizes(value: str) -> list[int]:
+    return [int(float(w.lower().rstrip("k")) * (1000 if w.lower().endswith("k") else 1)) for w in value.split(",")]
+
+
 def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):  # a redirected Windows console defaults to a legacy code page
+        sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", default=str(Path.home() / ".claude" / "projects"))
     ap.add_argument("--since", help="only activity on or after this UTC date (YYYY-MM-DD)")
@@ -718,6 +988,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--show-paths", action="store_true", help="list the most re-read file paths")
     ap.add_argument("--top", type=int, default=8)
     ap.add_argument("--what-if", help="comma-separated auto-compact windows to simulate, e.g. 200k,260k,400k")
+    ap.add_argument("--idle-compact", metavar="SIZES", help="comma-separated context sizes from which to simulate "
+                    "compacting idle sessions, e.g. 100k,150k,200k")
+    ap.add_argument("--by", choices=("day", "week"), help="add a table of the main figures per day or week")
+    ap.add_argument("--compare", metavar="SINCE:UNTIL", help="compare with an earlier window, e.g. 2026-12-03:2026-12-12")
+    ap.add_argument("--workers", type=int, help="processes that read the logs (default: up to 4)")
     ap.add_argument("--settings", default=str(Path.home() / ".claude" / "settings.json"),
                     help="settings file whose permissions.deny tool rules are checked against the latest session")
     ns = ap.parse_args(argv)
@@ -729,34 +1004,40 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("since", "until"):
         value = getattr(ns, name)
         try:
-            bounds[name] = datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() if value else None
+            bounds[name] = day_start(value) if value else None
         except ValueError:
             print(f"audit: --{name} must be YYYY-MM-DD", file=sys.stderr)
             return 2
-    threads = []
-    for path, kind in find_threads(root):
-        th = parse_thread(path, kind, bounds["since"], bounds["until"])
-        if th is None or not th.requests:
-            continue
-        if ns.project and ns.project.lower() not in th.project.lower():
-            continue
-        threads.append(th)
-    # Subagent threads belong to the project of their parent session folder.
-    by_session = {t.session: t.project for t in threads if t.kind == "main"}
-    for t in threads:
-        if t.kind == "subagent":
-            parent = t.session if t.session in by_session else None
-            t.project = by_session.get(parent, t.project)
+    try:
+        before = [day_start(x) for x in ns.compare.split(":")] if ns.compare else None
+        if before and (len(before) != 2 or before[0] >= before[1]):
+            raise ValueError
+    except ValueError:
+        print("audit: --compare takes two dates, YYYY-MM-DD:YYYY-MM-DD, the earlier first", file=sys.stderr)
+        return 2
+    try:
+        windows, idle_sizes = (token_sizes(v) if v else [] for v in (ns.what_if, ns.idle_compact))
+    except ValueError:
+        print("audit: --what-if and --idle-compact take token counts such as 200k,260000", file=sys.stderr)
+        return 2
+    threads = load_threads(root, bounds["since"], bounds["until"], ns.project, ns.workers)
     report = summarize(threads, ns.show_paths and not ns.redact, ns.top)
     if report:
-        report["ALL"]["startup_changes"] = startup_changes(threads, deny_rules(Path(ns.settings)))
-    if ns.what_if and report:
-        try:
-            windows = [int(float(w.lower().rstrip("k")) * (1000 if w.lower().endswith("k") else 1)) for w in ns.what_if.split(",")]
-        except ValueError:
-            print("audit: --what-if takes token counts such as 200k,260000", file=sys.stderr)
-            return 2
-        report["ALL"]["what_if"] = [what_if(threads, w) for w in windows]
+        total = report["ALL"]
+        total["window_drift"] = window_drift(Path(ns.settings), threads)
+        total["startup_changes"] = startup_changes(threads, deny_rules(Path(ns.settings)))
+        if windows:
+            total["what_if"] = [what_if(threads, w) for w in windows]
+        if idle_sizes:
+            total["idle_compaction"] = idle_compaction(threads, idle_sizes)
+        if ns.by:
+            total["periods"] = {"by": ns.by, "rows": periods(threads, ns.by)}
+        if before:
+            earlier = summarize(load_threads(root, *before, ns.project, ns.workers), False, ns.top)
+            if earlier:
+                total["compare"] = {"window": ns.compare.replace(":", " to "), "rows": compare(total, earlier["ALL"])}
+            else:
+                print(f"audit: no sessions between {ns.compare.replace(':', ' and ')}", file=sys.stderr)
     if ns.redact:
         report = redact(report)
     print(json.dumps(report, indent=1) if ns.json else markdown(report))

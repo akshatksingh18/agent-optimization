@@ -1,9 +1,12 @@
 import contextlib
 import io
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -30,10 +33,10 @@ class Log:
         self.lines.append(json.dumps(ev))
         return self
 
-    def user_text(self, text, minute=0):
-        return self.add(type="user", timestamp=ts(minute), message={"role": "user", "content": text})
+    def user_text(self, text, minute=0, **extra):
+        return self.add(type="user", timestamp=ts(minute), message={"role": "user", "content": text}, **extra)
 
-    def request(self, minute, read=0, w1h=0, w5m=0, inp=2, out=100, model="claude-opus-5-5", tools=(), speed="standard"):
+    def request(self, minute, read=0, w1h=0, w5m=0, inp=2, out=100, model="claude-opus-5-5", tools=(), speed="standard", **extra):
         self.n += 1
         usage = {"input_tokens": inp, "cache_read_input_tokens": read, "cache_creation_input_tokens": w1h + w5m,
                  "cache_creation": {"ephemeral_1h_input_tokens": w1h, "ephemeral_5m_input_tokens": w5m},
@@ -44,7 +47,7 @@ class Log:
         # Claude Code writes one record per content block, each repeating the usage.
         for block in content:
             self.add(type="assistant", timestamp=ts(minute), requestId=f"req{self.n}",
-                     message={"id": f"msg{self.n}", "model": model, "usage": usage, "content": [block]})
+                     message={"id": f"msg{self.n}", "model": model, "usage": usage, "content": [block]}, **extra)
         return self
 
     def result(self, minute, tool_index, chars, error=False):
@@ -52,9 +55,9 @@ class Log:
             {"type": "tool_result", "tool_use_id": f"tu{self.n}-{tool_index}", "is_error": error,
              "content": SECRET + "x" * max(0, chars - len(SECRET))}]})
 
-    def compact(self, minute, pre=200_000, post=30_000):
+    def compact(self, minute, pre=200_000, post=30_000, trigger="manual"):
         return self.add(type="system", subtype="compact_boundary", timestamp=ts(minute),
-                        content=SECRET, compactMetadata={"preTokens": pre, "postTokens": post})
+                        content=SECRET, compactMetadata={"preTokens": pre, "postTokens": post, "trigger": trigger})
 
     def write(self, root: Path, name=None, sub=None):
         folder = root / "C--work-demo"
@@ -108,7 +111,43 @@ class CostTests(Base):
 
     def test_unknown_model_flagged(self):
         Log().request(0, w1h=20_000, model="claude-future-9").write(self.root)
-        self.assertEqual(self.report()["ALL"]["unpriced_models"], ["claude-future-9"])
+        self.assertEqual(self.report()["ALL"]["unpriced_models"], {"claude-future-9": audit.DEFAULT_MODEL})
+
+    def test_unlisted_model_uses_its_familys_newest_price(self):
+        self.assertEqual(audit.priced_as("claude-sonnet-9"), "claude-sonnet-5-6")
+        self.assertEqual(audit.priced_as("claude-haiku-4-5-20251001"), "claude-haiku-4-5")
+        self.assertEqual(audit.priced_as("claude-opus-5-6[1m]"), "claude-opus-5-6")
+        self.assertAlmostEqual(audit.Request(None, "claude-sonnet-9", 0, 0, 0, 0, 1_000_000).cost, 10.0)
+
+    def test_cost_by_what_started_the_turn(self):
+        human, clock = {"turnOrigin": "human"}, {"turnOrigin": "scheduled"}
+        log = Log().user_text(SECRET, 0, **human).request(1, w1h=20_000, effort="high")
+        log.user_text("wake", 5, **clock).request(6, read=20_000, out=1_000, effort="medium", attributionSkill="loop",
+                                                  tools=[("Bash", {"command": "ls"})]).result(6.5, 0, 40)
+        log.request(7, read=20_000, out=1_000, effort="medium")          # still the scheduled turn
+        log.user_text("report", 8, origin={"kind": "task-notification"}).request(9, read=20_000)
+        log.user_text("summary", 10, isCompactSummary=True, **human).write(self.root)
+        Log().request(2, w5m=5_000).write(self.root, name="agent-a", sub="s1")
+        r = self.report()["ALL"]
+        self.assertEqual(r["turns"], {"you": 1, "schedule or loop": 1, "background task finished": 1})
+        self.assertEqual(set(r["cost_by_turn_starter"]), set(r["turns"]) | {"subagents"})
+        self.assertAlmostEqual(sum(r["cost_by_turn_starter"].values()), 1, places=2)
+        self.assertAlmostEqual(r["cost_per_turn"]["schedule or loop"], 0.05)
+        self.assertEqual(set(r["cost_by_effort"]), {"high", "medium", "not recorded"})
+        self.assertEqual(list(r["cost_by_skill"]), ["loop"])
+
+    def test_turn_started_before_the_window(self):
+        Log().user_text("go", 0, turnOrigin="scheduled").request(120, w1h=20_000).write(self.root)
+        th = audit.parse_thread(next(self.root.rglob("*.jsonl")), "main", since=audit.day_start("2026-12-01") + 11 * 3600)
+        self.assertEqual(th.requests[0].starter, "schedule or loop")
+        self.assertEqual(sum(th.turns.values()), 0)
+
+    def test_usage_limits_counted_once_per_window(self):
+        log = Log().request(0, w1h=20_000)
+        for minute, status, reset in ((1, "rejected", 1_000), (2, "rejected", 1_000), (3, "rejected", 9_000), (4, "allowed", 5)):
+            log.add(type="assistant", timestamp=ts(minute), quotaLimits={"status": status, "rateLimitType": "five_hour", "resetsAt": reset})
+        log.write(self.root)
+        self.assertEqual(self.report()["ALL"]["usage_limits_reached"], {"five_hour": 2})
 
 
 class RebuildTests(Base):
@@ -125,6 +164,11 @@ class RebuildTests(Base):
         self.assertEqual(r["rebuilds"], {"idle past cache TTL": 1, "compaction": 1, "model switch": 1, "unexplained": 1})
         self.assertEqual(r["compactions"], 1)
         self.assertGreater(r["rebuild_share_of_cost"]["idle past cache TTL"], 0)
+
+    def test_growth_is_not_a_rebuild(self):
+        Log().request(0, w5m=12_000).request(1, read=12_000, w5m=40_000).request(2, w5m=30_000, inp=0).write(self.root)
+        th = audit.parse_thread(next(self.root.rglob("*.jsonl")), "main")
+        self.assertEqual([x["tokens"] for x in audit.rebuilds(th)], [30_000])  # the second request only grew
 
     def test_five_minute_ttl_when_no_hour_writes(self):
         Log().request(0, w5m=40_000).request(7, w5m=40_500).write(self.root)
@@ -266,6 +310,64 @@ class WhatIfTests(Base):
         self.assertEqual([w["window"] for w in r["what_if"]], [200_000, 400_000])
         self.assertEqual(audit.main(["--root", str(self.root), "--what-if", "big"]), 2)
 
+    def test_larger_window_takes_out_real_compactions(self):
+        log = Log().request(0, w1h=60_000)
+        minute, size = 1, 60_000
+        for _ in range(3):
+            while size < 220_000:
+                log.request(minute, read=size, w1h=10_000)
+                minute, size = minute + 0.1, size + 10_000
+            log.compact(minute, pre=size, trigger="auto").request(minute, w1h=80_000)
+            minute, size = minute + 0.1, 80_000
+        log.write(self.root)
+        th = audit.parse_thread(next(self.root.rglob("*.jsonl")), "main")
+        in_use, larger = audit.what_if([th], 250_000), audit.what_if([th], 2_000_000)
+        self.assertEqual(in_use["compactions"], 3)               # the window in use reproduces reality
+        self.assertAlmostEqual(in_use["change"], 0, delta=0.03)
+        self.assertEqual(larger["compactions"], 0)
+        self.assertNotAlmostEqual(larger["change"], 0, delta=0.03)
+
+    def test_window_drift(self):
+        Log().request(0, w1h=20_000).compact(1, pre=367_000, trigger="auto").request(2, w1h=9_000).write(self.root)
+        settings = self.root / "settings.json"
+        for body, found in (({"autoCompactWindow": 260_000}, 1), ({"autoCompactWindow": 400_000}, 0), ({}, 0), ([], 0),
+                            ({"autoCompactWindow": 260_000, "modelSettings": {"claude-opus-5-5": {"autoCompactWindow": "auto"}}}, 0),
+                            ({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 260_000}}}, 1)):
+            settings.write_text(json.dumps(body), encoding="utf-8")
+            self.assertEqual(len(self.report("--settings", str(settings))["ALL"]["window_drift"]), found, body)
+        self.assertIn("compacts at about 367,000", self.markdown("--settings", str(settings)))
+
+    def test_idle_compaction(self):
+        log = Log().request(0, w1h=200_000).request(120, w1h=201_000)         # back after two hours
+        for m in range(121, 140):
+            log.request(m, read=201_000)
+        log.compact(140).request(140.5, w1h=60_000).write(self.root)
+        Log(session="s2").request(0, w1h=150_000).write(self.root)              # never resumed
+        rows = self.report("--idle-compact", "100k,180k")["ALL"]["idle_compaction"]["rows"]
+        self.assertEqual([(x["resumed"], x["never_resumed"]) for x in rows], [(1, 1), (1, 0)])
+        self.assertLess(rows[1]["change"], rows[0]["change"])  # the one never resumed only costs
+        self.assertLess(rows[1]["change"], 0)
+        self.assertIn("Compacting idle sessions", self.markdown("--idle-compact", "100k"))
+
+    def test_periods_and_comparison(self):
+        for day, session in ((1, "a"), (2, "b"), (9, "c")):
+            log = Log(session=session)
+            log.user_text("go", 0, turnOrigin="scheduled").request(0, w1h=10_000 * day)
+            log.lines = [x.replace("2026-12-01T", f"2026-12-{day:02d}T") for x in log.lines]
+            log.write(self.root)
+        rows = self.report("--by", "day")["ALL"]["periods"]["rows"]
+        self.assertEqual([x["period"] for x in rows], ["2026-12-01", "2026-12-02", "2026-12-09"])
+        self.assertEqual({x["scheduled_share"] for x in rows}, {1.0})
+        weeks = self.report("--by", "week")["ALL"]["periods"]["rows"]
+        self.assertEqual([(x["period"], x["sessions"]) for x in weeks], [("2026-11-30", 2), ("2026-12-07", 1)])
+        args = ("--since", "2026-12-08", "--compare", "2026-12-01:2026-12-03")
+        by_name = {x["figure"]: x for x in self.report(*args)["ALL"]["compare"]["rows"]}
+        self.assertEqual((by_name["Requests"]["before"], by_name["Requests"]["now"]), (2, 1))
+        self.assertAlmostEqual(by_name["Requests"]["change"], -0.5)
+        self.assertIn("| Requests | 2 | 1 | -50.0% |", self.markdown(*args))
+        self.assertEqual(audit.main(["--root", str(self.root), "--compare", "2026-12-03:2026-12-01"]), 2)
+        self.assertEqual(audit.main(["--root", str(self.root), "--compare", "2026-12-03"]), 2)
+
     def test_until_window(self):
         Log().request(0, w1h=20_000).request(90, read=20_000, w1h=100).write(self.root)  # 10:00 and 11:30
         self.assertEqual(self.report("--until", "2026-12-01"), {})
@@ -296,6 +398,28 @@ class ScopeTests(Base):
         red = json.dumps(self.report("--redact", "--show-paths")) + self.markdown("--redact", "--show-paths")
         self.assertNotIn("secret-project", red)
         self.assertNotIn("notes.md", red)
+
+    def test_old_files_skipped_and_parallel_read_matches(self):
+        for i in range(4):
+            Log(session=f"s{i}").request(i, w1h=10_000 * (i + 1)).write(self.root)
+        old = Log(session="old").request(5, w1h=10_000).write(self.root)
+        since = audit.day_start("2026-12-01")
+        for path in self.root.rglob("*.jsonl"):
+            os.utime(path, (since + 86_400,) * 2)
+        os.utime(old, (since - 60,) * 2)
+        one = audit.load_threads(self.root, since, None, workers=1)
+        with unittest.mock.patch.object(audit, "PARALLEL_MIN_BYTES", 0):
+            many = audit.load_threads(self.root, since, None, workers=2)
+        self.assertEqual([t.session for t in one], ["s0", "s1", "s2", "s3"])
+        self.assertEqual(one, many)
+
+    def test_output_is_utf8_when_piped(self):
+        Log().request(0, w1h=20_000).write(self.root)
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+        out = subprocess.run([sys.executable, audit.__file__, "--root", str(self.root), "--compare", "2025-01-01:2025-01-02"],
+                             capture_output=True, env=env, timeout=60)
+        self.assertEqual(out.returncode, 0)
+        out.stdout.decode("utf-8")
 
     def test_bad_arguments(self):
         self.assertEqual(audit.main(["--root", str(self.root / "missing")]), 2)

@@ -11,10 +11,16 @@ python session-audit/audit.py --json --redact      # hashed project names, no pa
 
 Options: `--root` (default `~/.claude/projects`), `--since` and `--until` (UTC dates; events
 outside the window are dropped, and a session that began earlier adds no startup context),
-`--project TEXT`, `--json`, `--redact`, `--show-paths` (most re-read files), `--top N`, and
-`--what-if 200k,260k,400k` (replay the sessions under other auto-compact windows), and `--settings
-FILE` (default `~/.claude/settings.json`: its bare `permissions.deny` tool rules are checked against
-the newest logged tool list).
+`--project TEXT`, `--json`, `--redact`, `--show-paths` (most re-read files), `--top N`, and:
+
+- `--by day` or `--by week`: a table of the main figures per period.
+- `--compare 2026-12-03:2026-12-12`: the main figures beside those of an earlier window.
+- `--what-if 200k,260k,400k`: replay the sessions under other auto-compact windows.
+- `--idle-compact 100k,150k,200k`: estimate compacting idle sessions from each context size.
+- `--settings FILE` (default `~/.claude/settings.json`): its bare `permissions.deny` tool rules are
+  checked against the newest logged tool list, and its `autoCompactWindow` values against where each
+  model's sessions really compact.
+- `--workers N`: processes that read the logs (default up to 4; small sets are read in one).
 
 `startup_watch.py` is an installed `SessionStart` hook that tells the user once when the startup
 tool list gains a part of 500+ tokens or a denied tool still loads. `idle_guard.py`, a
@@ -35,13 +41,18 @@ project names and paths. Its reports still describe private work: keep them loca
 - **Cost** uses published API prices per model, with cache writes at 1.25x input (five-minute
   TTL) or 2x (one-hour TTL), fast mode at 2x and Haiku 5.5's long-prompt rate. These prices
   reproduce Claude Code's own logged cost for `claude-opus-5-5` exactly. They are API-equivalent:
-  on a subscription the same tokens count against usage limits instead of a bill. Models missing
-  from `PRICES` are priced as Opus 5.5 and listed in the report; update `PRICES` when prices change.
+  on a subscription the same tokens count against usage limits instead of a bill. A model missing
+  from `PRICES` is priced as the newest listed model of its family and listed in the report; update
+  `PRICES` when prices change.
   The logged `totalCostUSD` is not used because a forked session's record repeats its parent's totals.
 - **Compaction calls** are not in the transcripts. Each is estimated at 2.5 cache reads of the
   pre-compaction context plus 3,000 output tokens, from one session whose cost record shows the gap.
-- **Cache rebuild:** a request after the first that wrote at least half its prompt, and 10,000+
-  tokens, to cache. Cause, checked in order: compaction just before it, model switch, fast-mode
+- **Turn starters:** each request counts toward the latest prompt before it, by the transcript's
+  `turnOrigin`: you, a schedule or loop, a finished background task, another session, or the app.
+  Subagent threads are their own group. Effort and skill come from each response's own record.
+- **Usage limits:** refused requests, counted once per limit type and reset time.
+- **Cache rebuild:** a request after the first that wrote at least half its prompt to cache, 10,000+
+  tokens of it already sent by the previous request (growth alone does not count). Cause, checked in order: compaction just before it, model switch, fast-mode
   toggle, idle gap past the cache TTL (one hour if the thread wrote one-hour cache entries, else
   five minutes), otherwise unexplained. Extra cost is the write price minus the warm-read price.
 - **Carry cost:** the startup context (first request's prompt) and each tool result are written
@@ -63,9 +74,13 @@ project names and paths. Its reports still describe private work: keep them loca
 - **Repeated read:** the same file and range read again with no edit or compaction between.
 - **What-if:** the context grows by the same tokens as in reality. Once it passes the window minus
   33k (where Claude Code compacts), it resets to the median real post-compaction prompt. That reset
-  costs a compaction call plus a cache write. Tokens the real request carried beyond the simulated
-  context are refunded. The work is held constant, so compare rows with each other; the row for the
-  current window shows the simulation's own bias.
+  costs a compaction call plus a cache write. Real automatic compactions are taken out and refunded,
+  so larger windows can be tried too; compactions the user asked for stay. Tokens above or below
+  the real prompt are charged or refunded. The work is held constant, so compare rows with each
+  other; the row for the current window shows the simulation's own error.
+- **Idle compaction:** each pause past the one-hour cache that was not compacted is replayed as a
+  summary plus a small cache write instead of a full one, with the smaller prompt read until the next
+  compaction. A session that was never resumed counts as the cost of a wasted summary.
 
 Tests use synthetic transcripts only: `python -m unittest discover -s session-audit/tests`;
 CI runs them (`.github/workflows/ci.yml`). Current findings: `../session-audit.md`.
