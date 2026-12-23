@@ -1,0 +1,61 @@
+# Builds the reviewed iphone-control commit for the iPhone testing trial. Upstream publishes no Windows build.
+name: iphone-control build
+
+on:
+  push:
+    branches: ["trial/iphone-control"]
+    paths: [".github/workflows/iphone-control-build.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-control-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UPSTREAM_COMMIT: 2c2820c04e32a3bddb5f2f26fb6e5643665e5eaf # v0.5.4
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-arm64
+            os: windows-11-arm
+            toolchain: 1.99.1-aarch64-pc-windows-msvc
+          - name: windows-x64
+            os: windows-latest
+            toolchain: 1.99.1-x86_64-pc-windows-gnu
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Derrors/iphone-control
+          ref: ${{ env.UPSTREAM_COMMIT }}
+          persist-credentials: false
+      - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal; rustup default ${{ matrix.toolchain }}
+      - run: cargo build --locked --release -p iphone-control
+      - name: Package
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/iphone-control.exe, LICENSE, THIRD_PARTY.md dist/
+          & dist/iphone-control.exe --version
+          $hash = (Get-FileHash dist/iphone-control.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  iphone-control.exe" | Out-File dist/SHA256SUMS -Encoding ascii
+          Get-Content dist/SHA256SUMS
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: iphone-control-${{ matrix.name }}
+          path: dist/*
+          retention-days: 7
+      - name: Test the Windows layers
+        run: cargo test --locked -p ictl-fs -p ictl-protocol
