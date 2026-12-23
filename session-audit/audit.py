@@ -9,7 +9,8 @@ sizes and file paths only; it never prints message text, commands' arguments or 
 Standard library only.
 
     python session-audit/audit.py [--root DIR] [--since DATE] [--until DATE] [--project SUBSTR]
-                                  [--by day|week] [--compare SINCE:UNTIL] [--what-if WINDOWS] [--idle-compact SIZES]
+                                  [--by day|week] [--compare SINCE:UNTIL|FILE] [--save FILE] [--sessions N]
+                                  [--what-if WINDOWS] [--idle-compact SIZES] [--output-cap CHARS]
                                   [--json] [--redact] [--show-paths] [--top N] [--settings FILE] [--workers N]
 """
 from __future__ import annotations
@@ -87,6 +88,10 @@ SUBCOMMAND_PROGRAMS = {"git", "gh", "npm", "npx", "cargo", "dotnet", "docker", "
 TURN_STARTERS = {"human": "you", "scheduled": "schedule or loop", "task_notification": "background task finished",
                  "task-notification": "background task finished", "peer": "another session",
                  "host_synthetic": "the app", "system": "the app", "sdk": "script"}
+SHELL_TOOLS = {"Bash", "PowerShell"}
+CAP_PREVIEW_CHARS = 2_000  # what Claude still gets of a shell output over `bashOutputMaxChars`
+REREAD_OUTPUT_TOKENS = 150  # a short tool call to read the saved output
+WINDOW_TOLERANCE = 0.1  # share of the window by which compaction may miss its expected size
 PARALLEL_MIN_BYTES = 20_000_000  # below this, starting worker processes costs more than it saves
 IDLE_COMPACT_DEFAULT = 200_000  # Claude Code compacts an idle session from this size (env CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS)
 STARTUP_CHANGE_MIN_TOKENS = 500  # smaller startup parts that appear or go are not reported
@@ -478,6 +483,16 @@ def segments(th: Thread) -> list[int]:
     return out
 
 
+def carry_prices(th: Thread) -> list[float]:
+    """For each request index, what one new token arriving there costs: its cache write, then a read by
+    every later request until the next compaction drops it."""
+    reqs = th.requests
+    later = [0.0] * (len(reqs) + 1)  # read price summed over requests i..end
+    for i in range(len(reqs) - 1, -1, -1):
+        later[i] = later[i + 1] + reqs[i].rates["read"]
+    return [r.write_rate + later[i + 1] - later[max(end, i + 1)] for i, (r, end) in enumerate(zip(reqs, segments(th)))]
+
+
 def carry_costs(th: Thread) -> tuple[float, float, Counter]:
     """Cost of holding context: (startup context, price of 1,000 startup tokens, per-tool outputs).
 
@@ -488,18 +503,13 @@ def carry_costs(th: Thread) -> tuple[float, float, Counter]:
     reqs = th.requests
     if not reqs:
         return 0.0, 0.0, Counter()
-    later_reads = [0.0] * (len(reqs) + 1)  # later_reads[i]: read price summed over requests i..end
-    for i in range(len(reqs) - 1, -1, -1):
-        later_reads[i] = later_reads[i + 1] + reqs[i].rates["read"]
-    per_token = reqs[0].write_rate + later_reads[1] if th.started else 0.0
+    per_token = reqs[0].write_rate + sum(r.rates["read"] for r in reqs[1:]) if th.started else 0.0
     startup = reqs[0].prompt * per_token
-    ends = segments(th)
+    prices = carry_prices(th)
     by_tool: Counter = Counter()
     for pos, name, chars in th.results:
-        if pos >= len(reqs):
-            continue
-        reads = later_reads[pos + 1] - later_reads[ends[pos]] if ends[pos] > pos + 1 else 0.0
-        by_tool[name] += chars / CHARS_PER_TOKEN * (reqs[pos].write_rate + reads)
+        if pos < len(reqs):
+            by_tool[name] += chars / CHARS_PER_TOKEN * prices[pos]
     return startup, per_token * 1000, by_tool
 
 
@@ -586,6 +596,76 @@ def idle_compaction(threads: list[Thread], sizes: list[int]) -> dict:
     return {"rows": rows, "post_compaction_prompt": post}
 
 
+def output_caps(threads: list[Thread], caps: list[int]) -> list[dict]:
+    """What a lower `bashOutputMaxChars` could save on shell output, for each cap in characters.
+
+    Output over the cap goes to a file and Claude gets a short preview. When Claude then reads the file
+    anyway, nothing is saved and one more request reads the whole context, so each cap has a share of
+    such re-reads above which it costs more than it saves (`break_even`)."""
+    total = sum(r.cost for t in threads for r in t.requests)
+    rows = []
+    for cap in caps:
+        saved = extra = 0.0
+        cut = calls = 0
+        for t in threads:
+            prices = carry_prices(t)
+            for pos, name, chars in t.results:
+                if name not in SHELL_TOOLS or pos >= len(t.requests):
+                    continue
+                calls += 1
+                if chars > cap:
+                    r = t.requests[pos]
+                    cut += 1
+                    saved += (chars - CAP_PREVIEW_CHARS) / CHARS_PER_TOKEN * prices[pos]
+                    extra += r.prompt * r.rates["read"] + REREAD_OUTPUT_TOKENS * r.rates["output"]
+        rows.append({"cap": cap, "calls_cut": cut, "calls_cut_share": share(cut, calls), "saving_at_most": share(saved, total),
+                     "break_even": share(saved, saved + extra)})
+    return rows
+
+
+def model_rows(threads: list[Thread]) -> list[dict]:
+    """How each model works: tool calls and output per request, and what a request adds to the context."""
+    rows: dict[str, Counter] = defaultdict(Counter)
+    for t in threads:
+        for r in t.requests:
+            rows[r.model].update(requests=1, cost=r.cost, output=r.output)
+        for prev, r in zip(t.requests, t.requests[1:]):
+            if r.model == prev.model and not r.after_compact and r.prompt >= prev.prompt:
+                rows[r.model].update(steps=1, growth=r.prompt - prev.prompt)
+        for pos, _, chars in t.results:
+            if 0 < pos <= len(t.requests):
+                rows[t.requests[pos - 1].model].update(calls=1, chars=chars)
+    return [{"model": m, "requests": v["requests"], "cost_usd": round(v["cost"], 2),
+             "cost_per_request": round(v["cost"] / v["requests"], 4), "calls_per_request": round(v["calls"] / v["requests"], 2),
+             "cost_per_call": round(v["cost"] / v["calls"], 4) if v["calls"] else None,
+             "output_tokens_per_request": round(v["output"] / v["requests"]),
+             "tool_output_tokens_per_call": round(v["chars"] / v["calls"] / CHARS_PER_TOKEN) if v["calls"] else None,
+             "context_growth_per_request": round(v["growth"] / v["steps"]) if v["steps"] else None}
+            for m, v in sorted(rows.items(), key=lambda x: -x[1]["cost"]) if m != "<synthetic>"]
+
+
+def session_rows(threads: list[Thread], count: int) -> list[dict]:
+    """The sessions that cost most, each with its subagents."""
+    groups: dict[str, list[Thread]] = defaultdict(list)
+    for t in threads:
+        groups[t.session].append(t)
+    rows = []
+    for session, ths in groups.items():
+        reqs = [r for t in ths for r in t.requests]
+        cost = sum(r.cost for r in reqs)
+        starters: Counter = Counter()
+        for r in reqs:
+            starters[r.starter] += r.cost
+        days = sorted(r.ts for r in reqs if r.ts)
+        rows.append({"session": session[:8], "project": ths[0].project, "requests": len(reqs), "cost_usd": round(cost, 2),
+                     "first_day": str(datetime.fromtimestamp(days[0], timezone.utc).date()) if days else None,
+                     "last_day": str(datetime.fromtimestamp(days[-1], timezone.utc).date()) if days else None,
+                     "compactions": sum(len(t.compactions) for t in ths),
+                     "main_starter": starters.most_common(1)[0][0] if starters else None,
+                     "main_starter_share": share(max(starters.values(), default=0), cost)})
+    return sorted(rows, key=lambda x: -x["cost_usd"])[:count]
+
+
 def periods(threads: list[Thread], by: str) -> list[dict]:
     """Main figures per UTC day, or per week starting Monday."""
     def key(ts: float) -> str:
@@ -619,6 +699,11 @@ COMPARED = [("cost_usd", "Cost, $", ",.2f"), ("requests", "Requests", ",.0f"), (
             ("cache_hit_ratio", "Cache hit ratio", ".1%"), ("large_prompt_share", "Cost of requests at 200k+ tokens", ".1%"),
             ("avoidable_rebuild_share", "Cache rebuilds except compaction", ".1%"),
             ("compactions", "Compactions", ",.0f"), ("compaction_pre_tokens_median", "Compaction at, median tokens", ",.0f")]
+
+
+# What --save keeps: headline figures and model names, never projects, sessions, tools, skills or paths.
+SAVED = ("sessions", "requests", "cost_usd", "cost_per_request", "prompt_tokens_mean", "startup_tokens_median", "cache_hit_ratio",
+         "cost_by_prompt_size", "rebuild_share_of_cost", "compactions", "compaction_pre_tokens_median", "models")
 
 
 def compare(now: dict, before: dict) -> list[dict]:
@@ -764,6 +849,14 @@ def denied(name: str, rules: list[str]) -> bool:
     return any(name == r or (r.startswith("mcp__") and name.startswith(r + "__")) for r in rules)
 
 
+def off_window(data: dict, model: str, sizes: list[int]) -> int | None:
+    """The configured auto-compact window when a model's compactions do not happen where it puts them."""
+    window = ((data.get("modelSettings") or {}).get(model) or {}).get("autoCompactWindow", data.get("autoCompactWindow"))
+    if sizes and isinstance(window, int) and abs(median(sizes) - (window - COMPACT_RESERVE)) > WINDOW_TOLERANCE * window:
+        return window
+    return None
+
+
 def window_drift(settings: Path, threads: list[Thread]) -> list[dict]:
     """Models whose automatic compactions do not happen where the settings say they should.
 
@@ -771,7 +864,6 @@ def window_drift(settings: Path, threads: list[Thread]) -> list[dict]:
     can add such an entry itself, so a configured window can stop applying without notice."""
     try:
         data = json.loads(settings.read_text(encoding="utf-8-sig"))
-        models = data.get("modelSettings") or {}
         out = []
         sizes: dict[str, list[int]] = defaultdict(list)
         for t in threads:
@@ -779,8 +871,8 @@ def window_drift(settings: Path, threads: list[Thread]) -> list[dict]:
                 if c["model"] and c["trigger"] == "auto" and isinstance(c["pre"], int):
                     sizes[c["model"]].append(c["pre"])
         for model, pre in sorted(sizes.items()):
-            window = (models.get(model) or {}).get("autoCompactWindow", data.get("autoCompactWindow"))
-            if isinstance(window, int) and abs(median(pre) - (window - COMPACT_RESERVE)) > 0.1 * window:
+            window = off_window(data, model, pre)
+            if window:
                 out.append({"model": model, "window": window, "compacts_at": round(median(pre)), "compactions": len(pre)})
         return out
     except (OSError, ValueError, AttributeError):
@@ -846,6 +938,10 @@ def redact(report: dict) -> dict:
         key = name if name == "ALL" else "project-" + hashlib.sha256(name.encode()).hexdigest()[:8]
         row = dict(row)
         row.pop("most_reread_paths", None)
+        if row.get("costliest_sessions"):
+            code = lambda text: hashlib.sha256(text.encode()).hexdigest()[:8]
+            row["costliest_sessions"] = [x | {"session": code(x["session"]), "project": "project-" + code(x["project"])}
+                                         for x in row["costliest_sessions"]]
         out[key] = row
     return out
 
@@ -938,6 +1034,23 @@ def markdown(report: dict) -> str:
                  + f"; Claude Code does this by default from {IDLE_COMPACT_DEFAULT // 1000}k while the computer is awake.")
     if a.get("most_reread_paths"):
         L.append(f"- Most re-read paths: {listing(a['most_reread_paths'], str)}.")
+    if a.get("output_caps"):
+        L.append("- Capping shell output with `bashOutputMaxChars` (most it could save; outputs cut; it loses money if Claude reads "
+                 "back more than this share of them): " + ", ".join(
+                     f"{num(x['cap'])} characters {pct(x['saving_at_most'])}; {pct(x['calls_cut_share'])}; {pct(x['break_even'])}"
+                     for x in a["output_caps"]) + ".")
+    if a.get("models"):
+        show = lambda v, fmt=",.0f": "–" if v is None else format(v, fmt)
+        L += ["", "## By model", "", "| Model | Requests | Cost | $/request | Tool calls/request | $/tool call | Output tokens/request | "
+              "Tool output tokens/call | Context added/request |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        L += [f"| {x['model']} | {num(x['requests'])} | ${x['cost_usd']:,.2f} | {x['cost_per_request']:.3f} | {x['calls_per_request']:.2f} | "
+              f"{show(x['cost_per_call'], '.3f')} | {num(x['output_tokens_per_request'])} | {show(x['tool_output_tokens_per_call'])} | "
+              f"{show(x['context_growth_per_request'])} |" for x in a["models"]]
+    if a.get("costliest_sessions"):
+        L += ["", "## Costliest sessions", "", "| Session | Project | Days | Requests | Cost | Compactions | Mostly started by |",
+              "| --- | --- | --- | --- | --- | --- | --- |"]
+        L += [f"| {x['session']} | {x['project']} | {x['first_day']} to {x['last_day']} | {num(x['requests'])} | ${x['cost_usd']:,.2f} | "
+              f"{x['compactions']} | {x['main_starter']} ({pct(x['main_starter_share'])}) |" for x in a["costliest_sessions"]]
     if a.get("compare"):
         L += ["", f"## Compared with {a['compare']['window']}", "", "| | Before | Now | Change |", "| --- | --- | --- | --- |"]
         for x in a["compare"]["rows"]:
@@ -991,7 +1104,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--idle-compact", metavar="SIZES", help="comma-separated context sizes from which to simulate "
                     "compacting idle sessions, e.g. 100k,150k,200k")
     ap.add_argument("--by", choices=("day", "week"), help="add a table of the main figures per day or week")
-    ap.add_argument("--compare", metavar="SINCE:UNTIL", help="compare with an earlier window, e.g. 2026-12-03:2026-12-12")
+    ap.add_argument("--compare", metavar="SINCE:UNTIL", help="compare with an earlier window, e.g. "
+                    "2026-12-03:2026-12-12, or with a file written by --save")
+    ap.add_argument("--save", metavar="FILE", help="also write the headline figures (no project, session, tool or path names) "
+                    "as a baseline for --compare; Claude Code deletes old transcripts")
+    ap.add_argument("--sessions", type=int, default=0, metavar="N", help="list the N sessions that cost most")
+    ap.add_argument("--output-cap", metavar="CHARS", help="comma-separated character limits for shell output to evaluate, "
+                    "e.g. 10k,15k,20k")
     ap.add_argument("--workers", type=int, help="processes that read the logs (default: up to 4)")
     ap.add_argument("--settings", default=str(Path.home() / ".claude" / "settings.json"),
                     help="settings file whose permissions.deny tool rules are checked against the latest session")
@@ -1008,17 +1127,23 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError:
             print(f"audit: --{name} must be YYYY-MM-DD", file=sys.stderr)
             return 2
+    saved = before = None
     try:
-        before = [day_start(x) for x in ns.compare.split(":")] if ns.compare else None
+        if ns.compare and ns.compare.lower().endswith(".json"):
+            saved = json.loads(Path(ns.compare).read_text(encoding="utf-8"))
+            compare(saved["figures"], saved["figures"])  # a file --save did not write fails here
+        elif ns.compare:
+            before = [day_start(x) for x in ns.compare.split(":")]
         if before and (len(before) != 2 or before[0] >= before[1]):
             raise ValueError
-    except ValueError:
-        print("audit: --compare takes two dates, YYYY-MM-DD:YYYY-MM-DD, the earlier first", file=sys.stderr)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        print("audit: --compare takes two dates, YYYY-MM-DD:YYYY-MM-DD, the earlier first, or a file written by --save",
+              file=sys.stderr)
         return 2
     try:
-        windows, idle_sizes = (token_sizes(v) if v else [] for v in (ns.what_if, ns.idle_compact))
+        windows, idle_sizes, caps = (token_sizes(v) if v else [] for v in (ns.what_if, ns.idle_compact, ns.output_cap))
     except ValueError:
-        print("audit: --what-if and --idle-compact take token counts such as 200k,260000", file=sys.stderr)
+        print("audit: --what-if, --idle-compact and --output-cap take counts such as 200k,260000", file=sys.stderr)
         return 2
     threads = load_threads(root, bounds["since"], bounds["until"], ns.project, ns.workers)
     report = summarize(threads, ns.show_paths and not ns.redact, ns.top)
@@ -1030,8 +1155,19 @@ def main(argv: list[str] | None = None) -> int:
             total["what_if"] = [what_if(threads, w) for w in windows]
         if idle_sizes:
             total["idle_compaction"] = idle_compaction(threads, idle_sizes)
+        if caps:
+            total["output_caps"] = output_caps(threads, caps)
+        total["models"] = model_rows(threads)
+        if ns.sessions > 0:
+            total["costliest_sessions"] = session_rows(threads, ns.sessions)
         if ns.by:
             total["periods"] = {"by": ns.by, "rows": periods(threads, ns.by)}
+        if saved:
+            total["compare"] = {"window": f"{saved.get('since') or 'the start'} to {saved.get('until') or 'the day it was saved'} (saved)",
+                                "rows": compare(total, saved["figures"])}
+        if ns.save:
+            Path(ns.save).write_text(json.dumps({"since": ns.since, "until": ns.until, "figures": {k: total[k] for k in SAVED}},
+                                                indent=1) + "\n", encoding="utf-8")
         if before:
             earlier = summarize(load_threads(root, *before, ns.project, ns.workers), False, ns.top)
             if earlier:

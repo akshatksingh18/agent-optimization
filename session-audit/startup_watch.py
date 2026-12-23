@@ -6,7 +6,9 @@ update or a new connector raises the cost of all later sessions without any noti
 list of the newest session with the parts seen at startup over the last 30 days, and shows a
 one-line notice when a new part of 500+ tokens appears or a known one grows by 1,000+ tokens, and
 when a tool denied in settings is still loaded by a session started after the settings were last
-saved (a deny rule does not remove every tool). Each change
+saved (a deny rule does not remove every tool). It also says when recent sessions compact at a size
+the configured `autoCompactWindow` does not explain, because a per-model setting can override it
+without notice. Each change
 is reported once; tools a session loads later (through tool search) are not startup and are ignored.
 
 The notice goes to the user only (a `systemMessage`), not into the model's context. It reads tool
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime
@@ -26,11 +29,14 @@ from itertools import islice
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit import STARTUP_CHANGE_MIN_TOKENS, TOOL_CHARS_PER_TOKEN, deny_rules, denied, tool_part  # noqa: E402
+from audit import (COMPACT_RESERVE, STARTUP_CHANGE_MIN_TOKENS, TOOL_CHARS_PER_TOKEN, deny_rules, denied,  # noqa: E402
+                   median, off_window, tool_part)
 
 GROWTH_TOKENS = 1_000
 FORGET_DAYS = 30
 NEWEST_FILES = 6
+TAIL_BYTES = 8_000_000  # how much of each newest file is searched for compactions
+WINDOW_MIN_COMPACTIONS = 3
 HEAD_LINES = 2_000  # the startup tool list comes before the first reply, within ~300 records
 STATE = Path(os.environ.get("STARTUP_WATCH_STATE") or Path.home() / ".claude" / "state" / "startup-watch.json")
 SETTINGS = Path.home() / ".claude" / "settings.json"
@@ -55,11 +61,58 @@ def startup_tools(transcript: Path) -> tuple[float, dict[str, int]] | None:
     return None
 
 
-def recent(root: Path, skip: str) -> list[tuple[float, dict[str, int]]]:
-    """Startup tool lists of the most recently written sessions except `skip`, oldest first."""
+def newest(root: Path, skip: str) -> list[Path]:
+    """The most recently written sessions except `skip`."""
     files = [p for p in root.glob("*/*.jsonl") if p.stem != skip]
-    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    return sorted((x for x in (startup_tools(p) for p in files[:NEWEST_FILES]) if x), key=lambda x: x[0])
+    return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:NEWEST_FILES]
+
+
+def recent(files: list[Path]) -> list[tuple[float, dict[str, int]]]:
+    """Startup tool lists of these sessions, oldest first."""
+    return sorted((x for x in (startup_tools(p) for p in files) if x), key=lambda x: x[0])
+
+
+def compaction_sizes(files: list[Path], after: float) -> dict[str, list[int]]:
+    """Context sizes at the automatic compactions since `after`, by the model in use."""
+    out: dict[str, list[int]] = {}
+    for path in files:
+        if path.stat().st_mtime <= after:
+            continue
+        with path.open("rb") as fh:
+            fh.seek(max(0, path.stat().st_size - TAIL_BYTES))
+            model = None
+            for line in fh:
+                if b'"compact_boundary"' not in line:
+                    found = b'"requestId"' in line and re.search(rb'"model": ?"(claude-[^"]+)"', line)
+                    model = found[1].decode() if found else model
+                    continue
+                try:
+                    ev = json.loads(line)
+                    ts = datetime.fromisoformat(str(ev["timestamp"]).replace("Z", "+00:00")).timestamp()
+                    meta = ev["compactMetadata"]
+                    if model and ts > after and ev.get("subtype") == "compact_boundary" and meta["trigger"] == "auto":
+                        out.setdefault(model, []).append(int(meta["preTokens"]))
+                except (ValueError, KeyError, TypeError):
+                    continue
+    return out
+
+
+def window_notes(files: list[Path], settings_saved: float, warned: dict, now: float) -> list[str]:
+    """A note for each model that does not compact at its configured window; marks them in `warned`."""
+    try:
+        data = json.loads(SETTINGS.read_text(encoding="utf-8-sig"))
+        found = {m: s for m, s in compaction_sizes(files, settings_saved).items() if len(s) >= WINDOW_MIN_COMPACTIONS}
+        off = {m: (off_window(data, m, s), s) for m, s in found.items()}
+    except (OSError, ValueError, AttributeError):
+        return []
+    notes = []
+    for model, (window, sizes) in sorted(off.items()):
+        key = f"{model} {window}"
+        if window and key not in warned:
+            warned[key] = now
+            notes.append(f"{model} compacts at about {k(round(median(sizes)))} tokens, not the {k(window - COMPACT_RESERVE)} that the "
+                         f"{k(window)} autoCompactWindow in settings should give (sessions already open keep the old value)")
+    return notes
 
 
 def parts(tools: dict[str, int]) -> dict[str, int]:
@@ -84,14 +137,13 @@ def check(hook: dict, now: float | None = None) -> str | None:
     now = time.time() if now is None else now
     path = hook.get("transcript_path")
     root = Path(path).parent.parent if path else Path.home() / ".claude" / "projects"
-    lists = recent(root, str(hook.get("session_id") or ""))
+    files = newest(root, str(hook.get("session_id") or ""))
+    lists = recent(files)
     try:
         state = json.loads(STATE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         state = {}
     lists = [x for x in lists if x[0] > state.get("checked", 0)]
-    if not lists:
-        return None
     fresh = lambda seen: now - seen <= FORGET_DAYS * 86400
     known = {p: v for p, v in (state.get("parts") or {}).items() if fresh(v.get("seen", 0))}
     warned = {n: t for n, t in (state.get("denied_warned") or {}).items() if fresh(t)}
@@ -100,6 +152,10 @@ def check(hook: dict, now: float | None = None) -> str | None:
         settings_saved = SETTINGS.stat().st_mtime
     except OSError:
         settings_saved = 0
+    window_warned = {n: t for n, t in (state.get("window_warned") or {}).items() if fresh(t)}
+    off = window_notes(files, settings_saved, window_warned, now)
+    if not lists and not off:
+        return None
     added, grown, sent = {}, {}, {}
     for i, (ts, tools) in enumerate(lists):  # each session started since the last check, oldest first
         current = parts(tools)
@@ -123,10 +179,12 @@ def check(hook: dict, now: float | None = None) -> str | None:
                      f"({k(round(sum(sent.values()) / TOOL_CHARS_PER_TOKEN))} tokens; the deny rule does not remove them)")
         warned.update({n: now for n in sent})
     STATE.parent.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps({"checked": lists[-1][0], "parts": known, "denied_warned": warned}), encoding="utf-8")
+    STATE.write_text(json.dumps({"checked": lists[-1][0] if lists else state.get("checked", 0), "parts": known,
+                                 "denied_warned": warned, "window_warned": window_warned}), encoding="utf-8")
+    window = "Compact window not applied: " + "; ".join(off) + "." if off else ""
     if not notes:
-        return None
-    return ("Startup context changed: " + "; ".join(notes) + ". Every new session carries these in every "
+        return window or None
+    return (window + " " if window else "") + ("Startup context changed: " + "; ".join(notes) + ". Every new session carries these in every "
             "request; run session-audit/audit.py for details.")
 
 

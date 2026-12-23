@@ -1,0 +1,61 @@
+{
+ "since": "2026-12-12",
+ "until": "2026-12-22",
+ "figures": {
+  "sessions": 148,
+  "requests": 11017,
+  "cost_usd": 723.38,
+  "cost_per_request": 0.0673,
+  "prompt_tokens_mean": 151272,
+  "startup_tokens_median": 58679,
+  "cache_hit_ratio": 0.977,
+  "cost_by_prompt_size": {
+   "<50k": 0.002,
+   "50-100k": 0.107,
+   "100-200k": 0.679,
+   "200k+": 0.212
+  },
+  "rebuild_share_of_cost": {
+   "idle past cache TTL": 0.069,
+   "compaction": 0.055,
+   "unexplained": 0.002
+  },
+  "compactions": 104,
+  "compaction_pre_tokens_median": 227938.0,
+  "models": [
+   {
+    "model": "claude-opus-5-5",
+    "requests": 9291,
+    "cost_usd": 664.49,
+    "cost_per_request": 0.0715,
+    "calls_per_request": 1.13,
+    "cost_per_call": 0.0635,
+    "output_tokens_per_request": 729,
+    "tool_output_tokens_per_call": 351,
+    "context_growth_per_request": 1522
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "requests": 1559,
+    "cost_usd": 58.62,
+    "cost_per_request": 0.0376,
+    "calls_per_request": 1.66,
+    "cost_per_call": 0.0227,
+    "output_tokens_per_request": 857,
+    "tool_output_tokens_per_call": 1026,
+    "context_growth_per_request": 4391
+   },
+   {
+    "model": "claude-haiku-5-5",
+    "requests": 82,
+    "cost_usd": 0.27,
+    "cost_per_request": 0.0033,
+    "calls_per_request": 1.11,
+    "cost_per_call": 0.0029,
+    "output_tokens_per_request": 1419,
+    "tool_output_tokens_per_call": 6058,
+    "context_growth_per_request": 22255
+   }
+  ]
+ }
+}

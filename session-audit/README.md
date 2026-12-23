@@ -14,7 +14,12 @@ outside the window are dropped, and a session that began earlier adds no startup
 `--project TEXT`, `--json`, `--redact`, `--show-paths` (most re-read files), `--top N`, and:
 
 - `--by day` or `--by week`: a table of the main figures per period.
-- `--compare 2026-12-03:2026-12-12`: the main figures beside those of an earlier window.
+- `--compare 2026-12-03:2026-12-12` or `--compare FILE.json`: the main figures beside those of an
+  earlier window or a saved baseline.
+- `--save FILE.json`: also write a baseline. It holds headline figures and model names only, never
+  project, session, tool, skill or path names. `baselines/` keeps the ones worth comparing with.
+- `--sessions N`: the N sessions that cost most (`--redact` hashes their names).
+- `--output-cap 10k,20k`: estimate a lower `bashOutputMaxChars`, in characters.
 - `--what-if 200k,260k,400k`: replay the sessions under other auto-compact windows.
 - `--idle-compact 100k,150k,200k`: estimate compacting idle sessions from each context size.
 - `--settings FILE` (default `~/.claude/settings.json`): its bare `permissions.deny` tool rules are
@@ -23,7 +28,8 @@ outside the window are dropped, and a session that began earlier adds no startup
 - `--workers N`: processes that read the logs (default up to 4; small sets are read in one).
 
 `startup_watch.py` is an installed `SessionStart` hook that tells the user once when the startup
-tool list gains a part of 500+ tokens or a denied tool still loads. `idle_guard.py`, a
+tool list gains a part of 500+ tokens, a denied tool still loads, or a model's last three or more
+automatic compactions miss the configured `autoCompactWindow` by over 10%. `idle_guard.py`, a
 `UserPromptSubmit` hook that paused the first prompt after a large session's cache expired, is not
 installed. Each docstring shows its settings entry; `../session-audit.md` records why.
 
@@ -66,6 +72,11 @@ project names and paths. Its reports still describe private work: keep them loca
   first appear after the window's first session or last appear before its last one. **Denied but
   sent** compares the newest tool list any session logged (a resumed session logs a new one) with
   the deny rules.
+- **By model:** tool calls and results belong to the request that made them. Context added is the
+  growth from one request to the next on the same model, without compactions.
+- **Output cap:** a shell result over the cap saves its carry cost beyond a 2,000-character preview.
+  A read-back saves nothing and adds a request that reads the whole context, so the report gives the
+  most a cap could save and the share of read-backs above which it loses money.
 - **Shell output by program:** each Bash or PowerShell result is credited to the first program its
   command runs, after `cd`, variable assignments and loop keywords; `git` and `gh` keep their
   subcommand. Only the program name is kept, never the arguments.

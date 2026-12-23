@@ -99,6 +99,41 @@ class WatchTests(unittest.TestCase):
         self.session("b", 1, [tool("Read", 800), tool("Bash", 1_500)], project="C--other")
         self.assertIn("new Bash", self.check(2))
 
+    def compactions(self, name, day, sizes, model="claude-opus-5-6", trigger="auto"):
+        """Append compactions to a session, each after a reply from `model`."""
+        stamp = datetime.fromtimestamp(T0 + day * DAY, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        with (self.root / "C--work-demo" / f"{name}.jsonl").open("a", encoding="utf-8") as fh:
+            for size in sizes:
+                fh.write(json.dumps({"type": "assistant", "requestId": "r", "timestamp": stamp, "message": {"model": model}}) + "\n")
+                fh.write(json.dumps({"type": "system", "subtype": "compact_boundary", "timestamp": stamp, "content": SECRET,
+                                     "compactMetadata": {"trigger": trigger, "preTokens": size}}) + "\n")
+
+    def settings(self, body, day):
+        startup_watch.SETTINGS.write_text(json.dumps(body), encoding="utf-8")
+        os.utime(startup_watch.SETTINGS, (T0 + day * DAY,) * 2)
+
+    def test_compact_window_not_applied(self):
+        self.settings({"autoCompactWindow": 260_000}, -1)
+        self.session("a", 0, [tool("Bash", 4_000)])
+        self.compactions("a", 0.1, [366_000, 367_000])
+        self.assertIsNone(self.check(1))                              # too few to judge
+        self.compactions("a", 0.2, [368_000])
+        notice = self.check(2)                                        # reported although no new session started
+        self.assertIn("claude-opus-5-6 compacts at about 367.0k tokens, not the 227.0k", notice)
+        self.assertNotIn(SECRET, notice)
+        self.assertNotIn("Startup context changed", notice)
+        self.assertIsNone(self.check(3))                              # once
+        self.settings({"autoCompactWindow": 300_000}, 4)              # compactions before the change do not count
+        self.assertIsNone(self.check(5))
+
+    def test_compact_window_applied(self):
+        self.settings({"autoCompactWindow": 260_000, "modelSettings": {"claude-sonnet-5-6": {"autoCompactWindow": "auto"}}}, -1)
+        self.session("a", 0, [tool("Bash", 4_000)])
+        self.compactions("a", 0.1, [228_000, 229_000, 231_000])
+        self.compactions("a", 0.1, [100_000] * 3, trigger="manual")
+        self.compactions("a", 0.1, [367_000] * 3, model="claude-sonnet-5-6")
+        self.assertIsNone(self.check(1))
+
     def test_fails_silently(self):
         self.assertIsNone(self.check(0))  # no transcripts
         (self.root / "C--work-demo").mkdir(parents=True)

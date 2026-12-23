@@ -349,6 +349,59 @@ class WhatIfTests(Base):
         self.assertLess(rows[1]["change"], 0)
         self.assertIn("Compacting idle sessions", self.markdown("--idle-compact", "100k"))
 
+    def test_output_cap_and_its_break_even(self):
+        log = Log().request(0, w1h=100_000, tools=[("Bash", {"command": "cat a"}), ("Read", {"file_path": "a"})])
+        log.result(0.1, 0, 22_000).result(0.2, 1, 22_000).request(1, read=100_000, w1h=5_500, tools=[("Bash", {"command": "ls"})])
+        log.result(1.1, 0, 400).request(2, read=105_500, w1h=100).compact(3).request(4, w1h=30_000).write(self.root)
+        low, high = self.report("--output-cap", "10k,30k")["ALL"]["output_caps"]
+        self.assertEqual((low["calls_cut"], low["calls_cut_share"], high["calls_cut"]), (1, 0.5, 0))
+        th = audit.parse_thread(next(self.root.rglob("*.jsonl")), "main")
+        saved = 5_000 * (8 + 0.2) / 1e6      # 20,000 characters: one cache write, one read before the compaction
+        extra = (105_502 * 0.2 + audit.REREAD_OUTPUT_TOKENS * 20) / 1e6
+        self.assertAlmostEqual(low["saving_at_most"], saved / sum(r.cost for r in th.requests), places=3)
+        self.assertAlmostEqual(low["break_even"], saved / (saved + extra), places=3)
+        self.assertIsNone(high["break_even"])
+        self.assertIn("Capping shell output", self.markdown("--output-cap", "10k,30k"))
+
+    def test_model_table(self):
+        ls = ("Bash", {"command": "ls"})
+        log = Log().request(0, w1h=50_000, out=100, tools=[ls, ls]).result(0.1, 0, 4_000).result(0.1, 1, 2_000)
+        log.request(1, read=50_000, w1h=2_000, out=300).request(2, w1h=52_500, model="claude-sonnet-5-6").write(self.root)
+        opus, sonnet = sorted(self.report()["ALL"]["models"], key=lambda x: x["model"])
+        self.assertEqual((opus["calls_per_request"], opus["tool_output_tokens_per_call"], opus["output_tokens_per_request"],
+                          opus["context_growth_per_request"]), (1.0, 750, 200, 2_000))
+        self.assertEqual((sonnet["calls_per_request"], sonnet["cost_per_call"], sonnet["context_growth_per_request"]), (0, None, None))
+
+    def test_costliest_sessions(self):
+        for i, size in enumerate((10_000, 90_000, 40_000)):
+            Log(session=f"session-{i}", cwd="C:/work/private-name").user_text("go", 0, turnOrigin="scheduled") \
+                .request(0, w1h=size).write(self.root)
+        Log(session="session-2").request(0, w5m=80_000).write(self.root, name="agent-a", sub="session-2")
+        Log(session="session-2").request(0, w5m=80_000).write(self.root, name="agent-b", sub="session-2")
+        rows = self.report("--sessions", "2")["ALL"]["costliest_sessions"]
+        self.assertEqual([(x["requests"], x["main_starter"]) for x in rows], [(3, "subagents"), (1, "schedule or loop")])
+        self.assertGreater(rows[0]["cost_usd"], rows[1]["cost_usd"])
+        self.assertIn("## Costliest sessions", self.markdown("--sessions", "2"))
+        red = json.dumps(self.report("--sessions", "3", "--redact")) + self.markdown("--sessions", "3", "--redact")
+        self.assertNotIn("private-name", red)
+        self.assertNotIn("session-", red.replace("session-audit", ""))
+
+    def test_saved_baseline(self):
+        Log(cwd="C:/work/private-name").user_text(SECRET).request(0, w1h=20_000, tools=[("Bash", {"command": "ls"})]) \
+            .result(0, 0, 400).request(1, read=20_000, w1h=200, attributionSkill="private-skill").write(self.root)
+        with tempfile.TemporaryDirectory() as other:
+            path = Path(other) / "base.json"
+            self.report("--save", str(path), "--until", "2027-01-01")
+            text = path.read_text(encoding="utf-8")
+            for private in ("private-name", "private-skill", "Bash", SECRET, "s1"):
+                self.assertNotIn(private, text)
+            result = self.report("--compare", str(path))["ALL"]["compare"]
+            self.assertEqual(result["window"], "the start to 2027-01-01 (saved)")
+            self.assertEqual({x["change"] for x in result["rows"]} - {None}, {0})
+            path.write_text('{"figures": {}}', encoding="utf-8")
+            self.assertEqual(audit.main(["--root", str(self.root), "--compare", str(path)]), 2)
+            self.assertEqual(audit.main(["--root", str(self.root), "--compare", str(path) + ".missing.json"]), 2)
+
     def test_periods_and_comparison(self):
         for day, session in ((1, "a"), (2, "b"), (9, "c")):
             log = Log(session=session)

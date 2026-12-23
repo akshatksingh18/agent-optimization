@@ -104,7 +104,8 @@ rules can also fail silently: the suggestion tools still loaded at first after t
 `SessionStart` hook. It compares the startup tool list of the newest other session with the parts
 seen at startup in the last 30 days, and shows a one-line notice to the user when a new part of
 500+ tokens appears, a known one grows by 1,000+ tokens, or a denied tool still loads in a session
-started after the settings were last saved. Each change is reported once, the first run only
+started after the settings were last saved. It also says when a model's recent compactions miss the
+configured compact window by over 10%, the silent change that began the window trial below. Each change is reported once, the first run only
 records, and any error stays silent. Replayed over the period's 94 session startups it gave 5
 notices: `AskUserQuestion` and the artifact server on the days they arrived, plus three that come
 from the replay itself (its first list was a small headless one, and today's deny rules applied to
@@ -137,17 +138,16 @@ The row for the window in use shows the simulation's error: it lands within 5% o
 15% of the real number of compactions, except for eight extra ones in the auto period. The simulation
 holds the work constant and estimates the unlogged compaction calls from one session's cost record.
 
-**Opus 5.6 needs a closer look at the check.** It adds about 12k tokens to the cache per request
-against 3k before, so sessions compact about every 20 requests instead of every 120, and a request
-costs about $0.16 instead of $0.07. Its two days are too few to choose between 260k and 400k. Compare
-cost per prompt as well as cost per request, because each request now does more.
+**Judge Opus 5.6 per tool call, not per request.** Sessions on it compact about every 20 requests
+instead of every 120, and its two days are too few to choose between 260k and 400k. The next section
+shows why; criterion 2 below needs the "By model" table beside it.
 
 **Change (applied December 11, 2026).** Every `modelSettings` entry is now `autoCompactWindow:
 260000`, matching the top-level key; undo by setting them back to `"auto"`. Sessions already
 running keep their old window until restarted.
 
 **Success measure, fixed before the trial.** On December 26, run
-`python session-audit/audit.py --since 2026-12-12 --what-if 200k,260k,300k,400k --by day`. Keep 260k if:
+`python session-audit/audit.py --since 2026-12-12 --what-if 200k,260k,300k,400k --compare session-audit/baselines/2026-12-03-to-12-11.json`. Keep 260k if:
 
 1. it took effect: the median compaction happens at 215k–245k tokens (near 367k means something
    rewrote the per-model entries; find what before retrying);
@@ -156,6 +156,27 @@ running keep their old window until restarted.
 3. no session visibly lost context it needed after a compaction (note any that do).
 
 Otherwise set the per-model entries back to `"auto"`. Either way, record the result here.
+
+## Opus 5.6 works in bigger steps
+
+| Since December 12 | Opus 5.5 | Opus 5.6 |
+| --- | --- | --- |
+| Cost per request / per tool call | $0.071 / $0.064 | $0.160 / $0.082 |
+| Tool calls per request | 1.1 | 2.0 |
+| Tool output per call | 350 tokens | 1,270 tokens |
+| Context added per request | 1.5k tokens | 5.8k tokens |
+
+Part of the higher cost per request is more work per request; the rest is larger shell output. The
+median Bash result is 4,200 characters against 700, and the change shows inside the same long
+sessions after the model switch, so it comes from the model rather than the work. Sonnet 5.5 at
+medium effort behaves much like Opus 5.6.
+
+Claude Code's `bashOutputMaxChars` setting (default 30,000 characters) saves longer output to a file
+and shows Claude a 2,000-character preview. On the Opus 5.6 days a 10,000 limit would cut 30% of shell
+results and save at most 9%, but it loses money if Claude reads back more than half of them, since
+each read-back is another request over the whole context. Most of these results are file content
+Claude asked for, so expect many read-backs: **don't lower the limit; ask for narrower reads
+instead** (point 3 above). If a later model or setting changes this, re-check with `--output-cap`.
 
 ## What starts the cost
 
@@ -178,5 +199,6 @@ user settings. Decide after the window trial ends, so that the two changes do no
 
 After a change has been in use for a few weeks, run `python session-audit/audit.py --since <date>
 --compare <earlier since>:<until>`. Replace the figures above in place. Claude Code deletes old
-transcripts (30 days by default), so the baseline above can no longer be recomputed; keep a
-`--json --redact` report from before a change outside this repository.
+transcripts (30 days by default), so the November baseline can no longer be recomputed.
+`session-audit/baselines/` keeps the headline figures of later periods, written with `--save` and
+usable with `--compare <file>`; save one before each change that will be judged weeks later.
