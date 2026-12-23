@@ -72,7 +72,7 @@ project names and paths. Its reports still describe private work: keep them loca
   first appear after the window's first session or last appear before its last one. **Denied but
   sent** compares the newest tool list any session logged (a resumed session logs a new one) with
   the deny rules.
-- **By model:** tool calls and results belong to the request that made them. Context added is the
+- **By model:** one row per model and effort level. Tool calls and results belong to the request that made them. Context added is the
   growth from one request to the next on the same model, without compactions.
 - **Output cap:** a shell result over the cap saves its carry cost beyond a 2,000-character preview.
   A read-back saves nothing and adds a request that reads the whole context, so the report gives the

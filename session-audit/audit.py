@@ -624,24 +624,26 @@ def output_caps(threads: list[Thread], caps: list[int]) -> list[dict]:
 
 
 def model_rows(threads: list[Thread]) -> list[dict]:
-    """How each model works: tool calls and output per request, and what a request adds to the context."""
-    rows: dict[str, Counter] = defaultdict(Counter)
+    """How each model works at each effort level: tool calls and output per request, and what a request
+    adds to the context."""
+    rows: dict[tuple[str, str], Counter] = defaultdict(Counter)
     for t in threads:
         for r in t.requests:
-            rows[r.model].update(requests=1, cost=r.cost, output=r.output)
+            rows[r.model, r.effort].update(requests=1, cost=r.cost, output=r.output)
         for prev, r in zip(t.requests, t.requests[1:]):
             if r.model == prev.model and not r.after_compact and r.prompt >= prev.prompt:
-                rows[r.model].update(steps=1, growth=r.prompt - prev.prompt)
+                rows[r.model, r.effort].update(steps=1, growth=r.prompt - prev.prompt)
         for pos, _, chars in t.results:
             if 0 < pos <= len(t.requests):
-                rows[t.requests[pos - 1].model].update(calls=1, chars=chars)
-    return [{"model": m, "requests": v["requests"], "cost_usd": round(v["cost"], 2),
+                caller = t.requests[pos - 1]
+                rows[caller.model, caller.effort].update(calls=1, chars=chars)
+    return [{"model": m, "effort": effort, "requests": v["requests"], "cost_usd": round(v["cost"], 2),
              "cost_per_request": round(v["cost"] / v["requests"], 4), "calls_per_request": round(v["calls"] / v["requests"], 2),
              "cost_per_call": round(v["cost"] / v["calls"], 4) if v["calls"] else None,
              "output_tokens_per_request": round(v["output"] / v["requests"]),
              "tool_output_tokens_per_call": round(v["chars"] / v["calls"] / CHARS_PER_TOKEN) if v["calls"] else None,
              "context_growth_per_request": round(v["growth"] / v["steps"]) if v["steps"] else None}
-            for m, v in sorted(rows.items(), key=lambda x: -x[1]["cost"]) if m != "<synthetic>"]
+            for (m, effort), v in sorted(rows.items(), key=lambda x: -x[1]["cost"]) if m != "<synthetic>"]
 
 
 def session_rows(threads: list[Thread], count: int) -> list[dict]:
@@ -1041,9 +1043,9 @@ def markdown(report: dict) -> str:
                      for x in a["output_caps"]) + ".")
     if a.get("models"):
         show = lambda v, fmt=",.0f": "–" if v is None else format(v, fmt)
-        L += ["", "## By model", "", "| Model | Requests | Cost | $/request | Tool calls/request | $/tool call | Output tokens/request | "
-              "Tool output tokens/call | Context added/request |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
-        L += [f"| {x['model']} | {num(x['requests'])} | ${x['cost_usd']:,.2f} | {x['cost_per_request']:.3f} | {x['calls_per_request']:.2f} | "
+        L += ["", "## By model", "", "| Model | Effort | Requests | Cost | $/request | Tool calls/request | $/tool call | Output tokens/request | "
+              "Tool output tokens/call | Context added/request |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        L += [f"| {x['model']} | {x['effort']} | {num(x['requests'])} | ${x['cost_usd']:,.2f} | {x['cost_per_request']:.3f} | {x['calls_per_request']:.2f} | "
               f"{show(x['cost_per_call'], '.3f')} | {num(x['output_tokens_per_request'])} | {show(x['tool_output_tokens_per_call'])} | "
               f"{show(x['context_growth_per_request'])} |" for x in a["models"]]
     if a.get("costliest_sessions"):

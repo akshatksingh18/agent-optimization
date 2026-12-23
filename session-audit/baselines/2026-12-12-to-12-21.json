@@ -25,6 +25,7 @@
   "models": [
    {
     "model": "claude-opus-5-5",
+    "effort": "high",
     "requests": 9291,
     "cost_usd": 664.49,
     "cost_per_request": 0.0715,
@@ -36,17 +37,31 @@
    },
    {
     "model": "claude-sonnet-5-5",
-    "requests": 1559,
-    "cost_usd": 58.62,
-    "cost_per_request": 0.0376,
-    "calls_per_request": 1.66,
-    "cost_per_call": 0.0227,
-    "output_tokens_per_request": 857,
-    "tool_output_tokens_per_call": 1026,
-    "context_growth_per_request": 4391
+    "effort": "medium",
+    "requests": 1510,
+    "cost_usd": 56.92,
+    "cost_per_request": 0.0377,
+    "calls_per_request": 1.65,
+    "cost_per_call": 0.0228,
+    "output_tokens_per_request": 864,
+    "tool_output_tokens_per_call": 1045,
+    "context_growth_per_request": 4442
+   },
+   {
+    "model": "claude-sonnet-5-5",
+    "effort": "high",
+    "requests": 49,
+    "cost_usd": 1.7,
+    "cost_per_request": 0.0348,
+    "calls_per_request": 1.76,
+    "cost_per_call": 0.0198,
+    "output_tokens_per_request": 632,
+    "tool_output_tokens_per_call": 481,
+    "context_growth_per_request": 2771
    },
    {
     "model": "claude-haiku-5-5",
+    "effort": "medium",
     "requests": 82,
     "cost_usd": 0.27,
     "cost_per_request": 0.0033,

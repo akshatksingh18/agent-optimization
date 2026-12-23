@@ -372,6 +372,15 @@ class WhatIfTests(Base):
                           opus["context_growth_per_request"]), (1.0, 750, 200, 2_000))
         self.assertEqual((sonnet["calls_per_request"], sonnet["cost_per_call"], sonnet["context_growth_per_request"]), (0, None, None))
 
+    def test_model_table_splits_effort(self):
+        Log().request(0, w1h=50_000, out=100, effort="high").request(1, read=50_000, w1h=1_000, out=300, effort="medium") \
+            .request(2, read=51_000, w1h=500, out=500, effort="medium").write(self.root)
+        rows = {x["effort"]: x for x in self.report()["ALL"]["models"]}
+        self.assertEqual({k: (v["requests"], v["output_tokens_per_request"]) for k, v in rows.items()},
+                         {"high": (1, 100), "medium": (2, 400)})
+        self.assertEqual(rows["medium"]["context_growth_per_request"], 750)
+        self.assertIn("| claude-opus-5-5 | medium | 2 |", self.markdown())
+
     def test_costliest_sessions(self):
         for i, size in enumerate((10_000, 90_000, 40_000)):
             Log(session=f"session-{i}", cwd="C:/work/private-name").user_text("go", 0, turnOrigin="scheduled") \

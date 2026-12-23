@@ -159,17 +159,19 @@ Otherwise set the per-model entries back to `"auto"`. Either way, record the res
 
 ## Opus 5.6 works in bigger steps
 
-| Since December 12 | Opus 5.5 | Opus 5.6 |
-| --- | --- | --- |
-| Cost per request / per tool call | $0.071 / $0.064 | $0.160 / $0.082 |
-| Tool calls per request | 1.1 | 2.0 |
-| Tool output per call | 350 tokens | 1,270 tokens |
-| Context added per request | 1.5k tokens | 5.8k tokens |
+| Since December 12, by effort | Opus 5.5 high | Opus 5.6 high | Opus 5.6 medium |
+| --- | --- | --- | --- |
+| Requests | 9,291 | 1,819 | 734 |
+| Cost per request / per tool call | $0.071 / $0.064 | $0.168 / $0.084 | $0.131 / $0.073 |
+| Tool calls per request | 1.1 | 2.0 | 1.8 |
+| Tool output per call | 350 tokens | 1,350 tokens | 1,040 tokens |
+| Context added per request | 1.5k tokens | 6.2k tokens | 4.7k tokens |
 
 Part of the higher cost per request is more work per request; the rest is larger shell output. The
 median Bash result is 4,200 characters against 700, and the change shows inside the same long
-sessions after the model switch, so it comes from the model rather than the work. Sonnet 5.5 at
-medium effort behaves much like Opus 5.6.
+sessions after the model switch, so it comes from the model rather than the work or the effort level.
+Medium effort looks about 13% cheaper per tool call than high, but on different sessions, so that is
+a lead and not a measured saving.
 
 Claude Code's `bashOutputMaxChars` setting (default 30,000 characters) saves longer output to a file
 and shows Claude a 2,000-character preview. On the Opus 5.6 days a 10,000 limit would cut 30% of shell
@@ -178,7 +180,10 @@ each read-back is another request over the whole context. Most of these results 
 Claude goes on to use: after 93% of Opus 5.6 file reads over 8,000 characters, one of the next 40
 tool calls names the same file again (83% read it again, 86% use it in another command or edit).
 That matches file names, not the lines used, so it can't show how much of each read was needed.
-**Don't lower the limit; ask for narrower reads instead** (point 3 above). If a later model or setting changes this, re-check with `--output-cap`.
+**Don't lower the limit; ask for narrower reads instead** (point 3 above). A
+[controlled study](https://arxiv.org/abs/2607.12161) found the same effect: the strongest compression
+it tested cut tool output 38% and raised Claude Code's billed cost 7%, partly through extra
+retrieval. If a later model or setting changes this, re-check with `--output-cap`.
 
 ## What starts the cost
 
