@@ -175,8 +175,10 @@ Claude Code's `bashOutputMaxChars` setting (default 30,000 characters) saves lon
 and shows Claude a 2,000-character preview. On the Opus 5.6 days a 10,000 limit would cut 30% of shell
 results and save at most 9%, but it loses money if Claude reads back more than half of them, since
 each read-back is another request over the whole context. Most of these results are file content
-Claude asked for, so expect many read-backs: **don't lower the limit; ask for narrower reads
-instead** (point 3 above). If a later model or setting changes this, re-check with `--output-cap`.
+Claude goes on to use: after 93% of Opus 5.6 file reads over 8,000 characters, one of the next 40
+tool calls names the same file again (83% read it again, 86% use it in another command or edit).
+That matches file names, not the lines used, so it can't show how much of each read was needed.
+**Don't lower the limit; ask for narrower reads instead** (point 3 above). If a later model or setting changes this, re-check with `--output-cap`.
 
 ## What starts the cost
 
