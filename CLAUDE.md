@@ -16,6 +16,8 @@ measured, startup trimmed, startup watch on; 350k compact trial on Opus 5.6 (`se
   decision; `code-nav-trial/` holds its frozen questions, answer keys and harness spec.
 - `superpowers-trial.md` — finished Superpowers trial: task, arms, success measure and results;
   `superpowers-trial/` holds the task spec, hidden acceptance tests and harness spec.
+- `ponytail-trial.md` — running trial of a "write the least code" prompt; `ponytail-trial/` holds the
+  ticket, hidden tests and two harness specs.
 - `harness/` — reusable headless A/B trial runner, answer grader and tests; each trial keeps its
   `spec.json` beside its tasks. Read `harness/README.md` before running or planning a trial.
 - `session-audit.md` — measured baseline of where Claude Code's context cost goes and what to

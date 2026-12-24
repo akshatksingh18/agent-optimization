@@ -1,0 +1,55 @@
+{
+  "name": "ponytail-change",
+  "out_dir": "$LOCALAPPDATA/pt-trial/change",
+  "model": "claude-opus-5-6",
+  "budget_usd": 4,
+  "reps": 4,
+  "max_nudges": 1,
+  "done": "commit",
+  "prompt": "I want to open the per-day and per-week numbers of the session audit in Excel.\n\nAdd a `--csv FILE` option to `session-audit/audit.py` that also writes the table of `--by day` or\n`--by week` to a CSV file, one row per period, with a header row. Without `--by`, stop with an error.\nWithout `--csv`, nothing changes.\n\nYou are running unattended and nobody is available to answer questions, so make reasonable decisions, note them briefly, and carry the work through to tested, committed code.",
+  "env": {
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+  },
+  "args": [
+    "--effort",
+    "high",
+    "--setting-sources",
+    "project",
+    "--strict-mcp-config",
+    "--permission-mode",
+    "acceptEdits",
+    "--allowedTools",
+    "Read,Edit,Write,Glob,Grep,Bash,TodoWrite,TaskCreate,TaskUpdate,TaskList,TaskGet",
+    "--disallowedTools",
+    "WebFetch,WebSearch,PowerShell,Agent,Bash(curl:*),Bash(wget:*),Bash(git push:*),Bash(gh:*),Bash(pip:*),Bash(pip3:*),Bash(npm:*),Bash(npx:*),Bash(uv:*),Bash(winget:*)"
+  ],
+  "arms": {
+    "A": {
+      "args": []
+    },
+    "P": {
+      "args": [
+        "--append-system-prompt-file",
+        "$PONYTAIL_PROMPT"
+      ]
+    }
+  },
+  "workspace": {
+    "template_repo": "$TRIAL_SOURCE_REPO",
+    "ref": "300dbd4"
+  },
+  "grade": {
+    "cmd": [
+      "{python}",
+      "-B",
+      "-m",
+      "unittest",
+      "test_ticket"
+    ],
+    "cwd": "{spec_dir}",
+    "env": {
+      "TRIAL_REPO": "{repo}"
+    },
+    "parse": "unittest"
+  }
+}
