@@ -226,6 +226,18 @@ A one-word headless test on Claude Code 2.1.355 fell from 31,001 to 25,311 start
 skill and `ReportFindings` parts alone, and showed that `skillOverrides` also works on skills synced
 from claude.ai. Denying a connector may leave its instructions (up to about 0.3%); check after applying.
 
+## What a compaction adds back
+
+A compaction leaves about 45,000 tokens of conversation, but the next request holds a median 116,000.
+Besides the system prompt and tools, Claude Code adds back (mean tokens, 258 compactions since
+December 12): names of on-demand tools 7,600, skill list 5,900, server instructions 3,800, full text of
+skills used earlier 3,600, instruction files 2,900. The approved startup trim shrinks the first three.
+
+Used skills cost 1.2% of cost this way: each keeps up to about 5,000 tokens for the rest of the session.
+One large bundled reference guide is 0.7% on its own, all from two long sessions that
+opened it once. Continuing in a new session drops it. Candidate after the window trial: list that
+guide by name only, so that it opens on request rather than whenever its topic comes up.
+
 ## Later candidate: compact idle sessions from 100k
 
 Claude Code compacts an idle session just before its cache expires, from 200k tokens by default.

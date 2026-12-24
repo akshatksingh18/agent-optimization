@@ -586,6 +586,21 @@ class ScopeTests(Base):
         self.assertEqual((after["count"], after["prompt_median"], after["written_median"]), (1, 50_002, 30_000))
         self.assertAlmostEqual(after["write_share_of_cost"], 30 / 80, places=1)
 
+    def test_skills_added_back_after_compaction(self):
+        kept = {"type": "invoked_skills", "skills": [{"name": "big-guide", "path": SECRET, "content": "x" * 40_000}]}
+        log = Log().request(0, w1h=50_000).compact(1).add(type="attachment", timestamp=ts(1), attachment=kept)
+        log.request(2, w1h=60_000).request(3, read=60_000).request(4, read=60_000)
+        log.compact(5).request(6, w1h=50_000).write(self.root)  # not added back the second time
+        report = self.report()
+        a = report["ALL"]
+        row = a["kept_skills"]["skills"][0]
+        self.assertEqual((row["skill"], row["times"], row["tokens_mean"]), ("big-guide", 1, 10_000))
+        # Written once ($8/M) and read by the two later requests ($0.20/M), not by the one after the next compaction.
+        self.assertAlmostEqual(row["share_of_cost"], 10_000 * (8 + 2 * 0.2) / 1e6 / a["cost_usd"], places=3)
+        self.assertIn("big-guide 1, 10,000", audit.markdown(report))
+        self.assertNotIn(SECRET, json.dumps(report))
+        self.assertNotIn("big-guide", json.dumps(audit.redact(report)))
+
     def test_costliest_files(self):
         log = Log().request(0, w1h=50_000, tools=[("Read", {"file_path": "C:\\work\\big.py"}),
                                                  ("Bash", {"command": "sed -n 1,9p src/big.py docs/a.md"}),

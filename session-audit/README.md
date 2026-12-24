@@ -81,6 +81,8 @@ and `--redact` also drops project names, file names and paths. Its reports still
   no session starts with (loaded on demand). `--redact` drops them,
   since connector names can identify accounts.
 - **After a compaction:** size of the next request and the part of it written to the cache again.
+- **Skills added back:** Claude Code keeps the text of each skill used in a session and adds it again
+  after every compaction. Its cost is one cache write plus the reads until the next compaction.
 - **Quiet scheduled turns:** no edit tool, delegation or message, and no shell command that looks as if
   it writes a file, commits or publishes. Unclear commands count as work, so the figure is a minimum.
 - **Files:** a `Read` result, or the output of a shell command that starts with a reading program,

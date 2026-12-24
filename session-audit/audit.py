@@ -199,6 +199,7 @@ class Thread:
     listed: dict[str, dict[str, int]] = field(default_factory=dict)  # connector -> {"names", "instructions": characters}
     skill_uses: Counter = field(default_factory=Counter)  # skill -> times Claude or the user started it
     connector_names: dict[str, str] = field(default_factory=dict)  # connector ID -> the name it gives itself
+    kept_skills: list[tuple[int, str, int]] = field(default_factory=list)  # (next request index, skill, chars) after a compaction
     file_reads: list[tuple[int, str, int]] = field(default_factory=list)  # (next request index, file name, chars)
 
 
@@ -399,6 +400,9 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
             th.limit_hits.add((str(quota.get("rateLimitType") or "unknown"), int(quota["resetsAt"])))
         if t == "attachment" and isinstance(ev.get("attachment"), dict):
             listed_connectors(ev["attachment"], th)
+            if ev["attachment"].get("type") == "invoked_skills":
+                th.kept_skills += [(len(order), str(s.get("name")), len(s.get("content") or ""))
+                                   for s in ev["attachment"].get("skills") or [] if isinstance(s, dict)]
         if t == "api-request-shape" and ts is not None:
             tools = [x for x in (ev.get("shape") or {}).get("tools") or [] if isinstance(x, dict)]
             th.last_tools = (ts, {str(x.get("name", "?")): len(json.dumps(x)) for x in tools})
@@ -839,6 +843,22 @@ def quiet_turns(threads: list[Thread], starter: str = "schedule or loop") -> dic
             "cost_per_quiet_turn": round(sum(quiet) / len(quiet), 2) if quiet else None} if cost else None
 
 
+def kept_skills(threads: list[Thread]) -> dict | None:
+    """Skills used earlier in a session, whose text Claude Code adds back after every later compaction."""
+    total = sum(r.cost for t in threads for r in t.requests)
+    times, chars, cost = Counter(), Counter(), Counter()
+    for t in threads:
+        prices = carry_prices(t)
+        for pos, name, size in t.kept_skills:
+            if pos < len(prices):
+                times[name] += 1
+                chars[name] += size
+                cost[name] += size / CHARS_PER_TOKEN * prices[pos]
+    return {"share_of_cost": share(sum(cost.values()), total),
+            "skills": [{"skill": k, "times": times[k], "tokens_mean": round(chars[k] / times[k] / CHARS_PER_TOKEN),
+                        "share_of_cost": share(v, total)} for k, v in cost.most_common()]} if cost else None
+
+
 def after_compaction(threads: list[Thread]) -> dict | None:
     """What the first request after each compaction has to write to the cache again."""
     reqs = [r for t in threads for r in t.requests if r.after_compact]
@@ -1140,6 +1160,7 @@ def redact(report: dict) -> dict:
         row.pop("most_reread_paths", None)
         row.pop("costliest_files", None)
         row.pop("loaded_items", None)  # connector names can identify accounts
+        row.pop("kept_skills", None)
         if row.get("costliest_sessions"):
             code = lambda text: hashlib.sha256(text.encode()).hexdigest()[:8]
             row["costliest_sessions"] = [x | {"session": code(x["session"]), "project": "project-" + code(x["project"])}
@@ -1210,6 +1231,11 @@ def markdown(report: dict) -> str:
     if ac:
         L.append(f"- After a compaction the context starts at a median {num(ac['prompt_median'])} tokens, of which {num(ac['written_median'])} "
                  f"are written to the cache again; those writes are {pct(ac['write_share_of_cost'])} of cost ({ac['count']} compactions).")
+    ks = a.get("kept_skills")
+    if ks:
+        L.append(f"- Skills used earlier in a session and added back after each later compaction: {ks['share_of_cost'] * 100:.1f}% of cost. Costliest "
+                 "(times added back, tokens, share): " + ", ".join(
+                     f"{x['skill']} {x['times']}, {num(x['tokens_mean'])}, {x['share_of_cost'] * 100:.1f}%" for x in ks["skills"][:4]) + ".")
     sc = a.get("startup_changes") or {}
     if sc.get("changes"):
         L.append(f"- Startup parts that appeared or went between {sc['window'][0]} and {sc['window'][1]} (mean tokens while "
@@ -1387,6 +1413,7 @@ def main(argv: list[str] | None = None) -> int:
         total["loaded_items"] = loaded_items(threads)
         total["quiet_scheduled_turns"] = quiet_turns(threads)
         total["after_compaction"] = after_compaction(threads)
+        total["kept_skills"] = kept_skills(threads)
         if ns.files:
             total["costliest_files"] = file_rows(threads, ns.files)
         if ns.sessions > 0:
