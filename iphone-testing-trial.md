@@ -2,7 +2,8 @@
 
 Can Claude test the sideloaded apps on Akshat's real iPhone (iOS 27) from the Windows ARM64 laptop?
 
-**Status:** built and running on the laptop; waiting for the iPhone on a cable. Nothing on the phone is proven yet.
+**Status:** gate passed over USB on iOS 27.2.1, registered with Claude Code as `iphone` (user scope). Playback, typing,
+FlowState and long sessions are untested.
 
 ## Choice
 
@@ -19,8 +20,8 @@ Can Claude test the sideloaded apps on Akshat's real iPhone (iOS 27) from the Wi
   Review a new upstream commit before changing the pin.
 - Everything local is in `~/oss-trials/`: `iphone-control-src/` (reviewed source), `iphone-control-bin/` (build),
   `scripts/iphone_mcp.py` (calls its MCP tools from a shell). Its data is in `~/.local/share/iphone-control`.
-- Run `iphone-control daemon` for a test and stop it afterwards. With no phone it starts, lists its 18 tools and
-  opens no network port.
+- The `iphone` tools work only while `iphone-control daemon` runs: start it for a test, wait for `iphone-control status`
+  to say Ready (about 8 seconds, first image download included), and stop it afterwards. It opens no network port.
 - The phone needs Trust and Developer Mode. The first connection downloads Apple's signed developer image from a
   public GitHub mirror (`doronz88/DeveloperDiskImage`).
 - Quit IPA Installer, Impactor and Sideloadly's daemon during a test (one tool per phone), then start them again.
@@ -31,7 +32,11 @@ Can Claude test the sideloaded apps on Akshat's real iPhone (iOS 27) from the Wi
 - No saved passcode, Wi-Fi control or developer tools (logs, crash reports, installs) in the first run.
 - Asking before sending, paying or deleting is only an instruction to the agent, not a block.
 
-## Gate
+## Results
 
-Connect by cable, then open Music App's Home, Search, Library and player, read each screen and tap reliably.
-Register it with Claude Code (`iphone-control mcp-config` prints the command) only after that passes.
+- Worked: open Music App, read and picture Home, Search, Your Library and the full player, tap by name and by position,
+  close the player, scroll. Opening the app, reading it and taking a picture took about 5 seconds together.
+- Tap by name (`iphone_tap_element`), and look again after anything that can move the screen. A position planned
+  before Search opened its keyboard landed on the dictation key and turned the microphone on for a few seconds.
+- A picture taken straight after a tap can catch the animation: wait for a named element first.
+- Element lists also show items hidden behind the app, so confirm with a picture what is really visible.
