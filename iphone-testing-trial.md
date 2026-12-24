@@ -2,8 +2,8 @@
 
 Can Claude test the sideloaded apps on Akshat's real iPhone (iOS 27) from the Windows ARM64 laptop?
 
-**Status:** gate passed over USB on iOS 27.2.1, registered with Claude Code as `iphone` (user scope). Playback, typing,
-FlowState and long sessions are untested.
+**Status:** works over USB on the main iPhone and on a spare iPhone 13 Pro kept for testing; registered with Claude Code
+as `iphone` (user scope).
 
 ## Choice
 
@@ -26,7 +26,18 @@ FlowState and long sessions are untested.
   public GitHub mirror (`doronz88/DeveloperDiskImage`).
 - Quit IPA Installer, Impactor and Sideloadly's daemon during a test (one tool per phone), then start them again.
 
+## Phones and turns
+
+- **Test on the spare** (iPhone 13 Pro, `iPhone14,2`, 390x844 points): no passcode, Auto-Lock Never, no Apple account,
+  made-up data only. iphone-control is pinned to it, also after a restart (`iphone-control select`).
+- **Main iPhone** (`iPhone18,3`, 402x874 points): only when Akshat agrees. Select it on purpose, then the spare again.
+- Before the first tap, check the model with `iphone-control devices` and the size with `iphone_status`.
+- One session at a time. Ask the others first, wait for "the phone is free", and say so when done, naming what is still
+  running or closed. Whoever closed IPA Installer makes sure it runs again: renewals depend on it.
+
 ## Limits
+
+- One phone is controlled at a time on Windows, also with two connected.
 
 - Whatever Claude views goes to the model provider: open only the app under test, with a Focus on.
 - No saved passcode, Wi-Fi control or developer tools (logs, crash reports, installs) in the first run.
@@ -38,5 +49,6 @@ FlowState and long sessions are untested.
   close the player, scroll. Opening the app, reading it and taking a picture took about 5 seconds together.
 - Tap by name (`iphone_tap_element`), and look again after anything that can move the screen. A position planned
   before Search opened its keyboard landed on the dictation key and turned the microphone on for a few seconds.
-- A picture taken straight after a tap can catch the animation: wait for a named element first.
+- A picture or a tap by name straight after opening something can come too early: wait for a named element first.
+- Apple's labels can hold a non-breaking space ("Face ID & Passcode"): match a short part of the name.
 - Element lists also show items hidden behind the app, so confirm with a picture what is really visible.
