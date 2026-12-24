@@ -125,6 +125,11 @@ class WatchTests(unittest.TestCase):
         self.assertIsNone(self.check(3))                              # once
         self.settings({"autoCompactWindow": 300_000}, 4)              # compactions before the change do not count
         self.assertIsNone(self.check(5))
+        self.compactions("a", 5, [368_000] * 4)                       # nor later ones in a session opened before it
+        self.assertIsNone(self.check(6))
+        self.session("b", 5, [tool("Bash", 4_000)])
+        self.compactions("b", 5.1, [368_000] * 3)
+        self.assertIn("not the 267.0k", self.check(6))
 
     def test_compact_window_applied(self):
         self.settings({"autoCompactWindow": 260_000, "modelSettings": {"claude-sonnet-5-6": {"autoCompactWindow": "auto"}}}, -1)

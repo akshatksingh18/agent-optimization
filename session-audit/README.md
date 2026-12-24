@@ -31,7 +31,8 @@ outside the window are dropped, and a session that began earlier adds no startup
 
 `startup_watch.py` is an installed `SessionStart` hook that tells the user once when the startup
 tool list gains a part of 500+ tokens, a denied tool still loads, or a model's last three or more
-automatic compactions miss the configured `autoCompactWindow` by over 10%. `idle_guard.py`, a
+automatic compactions, in sessions started since the settings were last saved, miss the configured
+`autoCompactWindow` by over 10%. `idle_guard.py`, a
 `UserPromptSubmit` hook that paused the first prompt after a large session's cache expired, is not
 installed. Each docstring shows its settings entry; `../session-audit.md` records why.
 

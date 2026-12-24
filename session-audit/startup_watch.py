@@ -37,6 +37,7 @@ FORGET_DAYS = 30
 NEWEST_FILES = 6
 TAIL_BYTES = 8_000_000  # how much of each newest file is searched for compactions
 WINDOW_MIN_COMPACTIONS = 3
+HEAD_BYTES = 200_000  # enough to reach the first dated line
 HEAD_LINES = 2_000  # the startup tool list comes before the first reply, within ~300 records
 STATE = Path(os.environ.get("STARTUP_WATCH_STATE") or Path.home() / ".claude" / "state" / "startup-watch.json")
 SETTINGS = Path.home() / ".claude" / "settings.json"
@@ -72,11 +73,23 @@ def recent(files: list[Path]) -> list[tuple[float, dict[str, int]]]:
     return sorted((x for x in (startup_tools(p) for p in files) if x), key=lambda x: x[0])
 
 
+def started(path: Path) -> float:
+    """Time of a transcript's first dated line; 0 if none is near the start."""
+    with path.open("rb") as fh:
+        found = re.search(rb'"timestamp": ?"([^"]+)"', fh.read(HEAD_BYTES))
+    try:
+        return datetime.fromisoformat(found[1].decode().replace("Z", "+00:00")).timestamp() if found else 0
+    except ValueError:
+        return 0
+
+
 def compaction_sizes(files: list[Path], after: float) -> dict[str, list[int]]:
-    """Context sizes at the automatic compactions since `after`, by the model in use."""
+    """Context sizes at the automatic compactions of sessions started since `after`, by the model in use.
+
+    `after` is when the settings were saved: a session already open then keeps the old window."""
     out: dict[str, list[int]] = {}
     for path in files:
-        if path.stat().st_mtime <= after:
+        if path.stat().st_mtime <= after or started(path) <= after:
             continue
         with path.open("rb") as fh:
             fh.seek(max(0, path.stat().st_size - TAIL_BYTES))
@@ -111,7 +124,7 @@ def window_notes(files: list[Path], settings_saved: float, warned: dict, now: fl
         if window and key not in warned:
             warned[key] = now
             notes.append(f"{model} compacts at about {k(round(median(sizes)))} tokens, not the {k(window - COMPACT_RESERVE)} that the "
-                         f"{k(window)} autoCompactWindow in settings should give (sessions already open keep the old value)")
+                         f"{k(window)} autoCompactWindow in settings should give")
     return notes
 
 

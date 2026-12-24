@@ -104,8 +104,9 @@ rules can also fail silently: the suggestion tools still loaded at first after t
 `SessionStart` hook. It compares the startup tool list of the newest other session with the parts
 seen at startup in the last 30 days, and shows a one-line notice to the user when a new part of
 500+ tokens appears, a known one grows by 1,000+ tokens, or a denied tool still loads in a session
-started after the settings were last saved. It also says when a model's recent compactions miss the
-configured compact window by over 10%, the silent change that began the window trial below. Each change is reported once, the first run only
+started after the settings were last saved. It also says when a model's recent compactions, in
+sessions started since that save, miss the configured compact window by over 10%, the silent change
+that began the window trial below. Each change is reported once, the first run only
 records, and any error stays silent. Replayed over the period's 94 session startups it gave 5
 notices: `AskUserQuestion` and the artifact server on the days they arrived, plus three that come
 from the replay itself (its first list was a small headless one, and today's deny rules applied to
