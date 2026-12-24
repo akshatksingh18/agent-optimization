@@ -24,8 +24,12 @@ def ts(minutes: float) -> str:
 class Log:
     """Builds a synthetic Claude Code transcript."""
 
+    made = 0  # keeps request IDs unique across transcripts, as real ones are
+
     def __init__(self, session="s1", cwd="C:/work/demo"):
         self.lines, self.session, self.cwd, self.n = [], session, cwd, 0
+        Log.made += 1
+        self.id = Log.made
 
     def add(self, **ev):
         ev.setdefault("sessionId", self.session)
@@ -46,7 +50,7 @@ class Log:
             for i, (name, inp_) in enumerate(tools)]
         # Claude Code writes one record per content block, each repeating the usage.
         for block in content:
-            self.add(type="assistant", timestamp=ts(minute), requestId=f"req{self.n}",
+            self.add(type="assistant", timestamp=ts(minute), requestId=f"req{self.id}-{self.n}",
                      message={"id": f"msg{self.n}", "model": model, "usage": usage, "content": [block]}, **extra)
         return self
 
@@ -371,6 +375,37 @@ class WhatIfTests(Base):
         self.assertEqual((opus["calls_per_request"], opus["tool_output_tokens_per_call"], opus["output_tokens_per_request"],
                           opus["context_growth_per_request"]), (1.0, 750, 200, 2_000))
         self.assertEqual((sonnet["calls_per_request"], sonnet["cost_per_call"], sonnet["context_growth_per_request"]), (0, None, None))
+
+    def branch(self, log, session, keep=None):
+        """A session that starts with a copy of `log`'s events under its own session ID."""
+        new = Log(session=session)
+        new.lines = [line.replace(f'"{log.session}"', f'"{session}"') for line in log.lines[:keep]]
+        return new
+
+    def test_copied_history_counts_once(self):
+        ls = [("Bash", {"command": "ls"})]
+        first = Log(session="parent").user_text("go", 0, turnOrigin="scheduled").request(0, w1h=50_000, tools=ls).result(0.1, 0, 4_000)
+        first.compact(1, trigger="auto").request(2, w1h=30_000)
+        child = self.branch(first, "child").user_text("more", 3, turnOrigin="scheduled").request(4, read=30_000, w1h=2_000, tools=ls).result(4.1, 0, 400)
+        grandchild = self.branch(child, "grandchild").request(6, read=32_000, w1h=1_000)
+        first.request(5, read=30_000, w1h=500)
+        logs = (first, child, grandchild)
+        for i, log in enumerate(logs):                                # whatever order the files are read in
+            log.write(self.root, name=f"{2 - i}-{log.session}")
+        a = self.report("--sessions", "3")["ALL"]
+        self.assertEqual((a["requests"], a["compactions"]), (5, 1))
+        rows = {x["session"]: x["requests"] for x in a["costliest_sessions"]}
+        self.assertEqual((rows["parent"], sum(rows.values())), (3, 5))  # a copy its source never outgrew has no known owner
+        self.assertEqual(sum(x["calls_per_request"] * x["requests"] for x in a["models"]), 2)
+        self.assertEqual(a["turns"], {"schedule or loop": 2})
+        self.assertGreaterEqual(a["startup_tokens_median"], 50_000)   # a copy's first new request is not a startup
+
+    def test_copy_with_nothing_new(self):
+        log = Log(session="parent").request(0, w1h=50_000).request(1, read=50_000, w1h=100)
+        log.write(self.root)
+        self.branch(log, "copy").write(self.root)
+        a = self.report()["ALL"]
+        self.assertEqual((a["requests"], a["sessions"]), (2, 1))
 
     def test_model_table_splits_effort(self):
         Log().request(0, w1h=50_000, out=100, effort="high").request(1, read=50_000, w1h=1_000, out=300, effort="medium") \

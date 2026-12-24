@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from itertools import repeat
+from itertools import repeat, takewhile
 from pathlib import Path
 
 # Published API prices in dollars per million tokens: (input, output, cache read). Cache writes cost
@@ -180,6 +180,7 @@ class Thread:
     first_ts: float | None = None
     turns: Counter = field(default_factory=Counter)  # what started a turn -> prompts
     limit_hits: set[tuple[str, int]] = field(default_factory=set)  # (limit type, reset time) of refused requests
+    request_ids: list[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------- parsing
@@ -278,8 +279,13 @@ def lines(path: Path):
         yield from fh
 
 
-def parse_thread(path: Path, kind: str, since: float | None = None, until: float | None = None) -> Thread | None:
-    """Parse one transcript, keeping only events timestamped in [since, until)."""
+def parse_thread(path: Path, kind: str, since: float | None = None, until: float | None = None,
+                 copied: frozenset[str] = frozenset()) -> Thread | None:
+    """Parse one transcript, keeping only events timestamped in [since, until).
+
+    `copied` names the requests at its start that belong to another session; they and everything
+    before the last of them are left out."""
+    uncopied = set(copied)
     usage_by_req: dict[str, tuple[dict, dict]] = {}
     order: list[str] = []
     tool_names: dict[str, tuple[str, dict]] = {}
@@ -311,6 +317,11 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
         started_by = turn_starter(ev) if prompt and kind == "main" else None
         starter = started_by or starter
         if ts is not None and ((since is not None and ts < since) or (until is not None and ts >= until)):
+            continue
+        if copied and t == "assistant" and ev.get("requestId") in copied:
+            uncopied.discard(ev["requestId"])
+            continue
+        if uncopied:
             continue
         if started_by:
             th.turns[started_by] += 1
@@ -389,7 +400,8 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
                         th.repeated_reads.append((key[0], size))
                     seen_reads[key] = size
     th.project = project_of(cwd, path.parent.name)
-    th.started = since is None or (th.first_ts or 0) >= since
+    th.started = not copied and (since is None or (th.first_ts or 0) >= since)
+    th.request_ids = order
     for rid in order:
         u, meta = usage_by_req[rid]
         cc = u.get("cache_creation") or {}
@@ -413,6 +425,26 @@ def find_threads(root: Path) -> list[tuple[Path, str]]:
     return out
 
 
+def copied_requests(threads: list[Thread | None]) -> dict[int, frozenset[str]]:
+    """Which threads begin with another session's requests, by index, and those requests.
+
+    A session branched from another starts with a copy of its history under a new session ID. The
+    copy is the thread whose first requests are the shared ones. If both start alike, the shorter counts
+    as the copy: totals stay right, but which session gets the shared part is then a guess."""
+    owners = Counter(rid for th in threads if th for rid in th.request_ids)
+    if not any(n > 1 for n in owners.values()):
+        return {}
+    shared = lambda th: len(list(takewhile(lambda rid: owners[rid] > 1, th.request_ids)))
+    claimed: set[str] = set()
+    out = {}
+    for i, th in sorted(((i, th) for i, th in enumerate(threads) if th), key=lambda x: (shared(x[1]), -len(x[1].request_ids), x[0])):
+        run = frozenset(takewhile(claimed.__contains__, th.request_ids))
+        if run:
+            out[i] = run
+        claimed.update(th.request_ids)
+    return out
+
+
 def load_threads(root: Path, since: float | None, until: float | None, project: str | None = None,
                  workers: int | None = None) -> list[Thread]:
     """Parse every transcript with activity in the window, in parallel when there is much to read."""
@@ -432,6 +464,8 @@ def load_threads(root: Path, since: float | None, until: float | None, project: 
             parsed = list(pool.map(parse_thread, paths, kinds, repeat(since), repeat(until)))
     else:
         parsed = [parse_thread(p, k, since, until) for p, k in zip(paths, kinds)]
+    for i, copied in copied_requests(parsed).items():
+        parsed[i] = parse_thread(paths[i], kinds[i], since, until, copied)
     threads = [th for _, th in sorted(zip(map(str, paths), parsed), key=lambda x: x[0]) if th]
     # Subagent threads belong to the project of their parent session folder.
     by_session = {t.session: t.project for t in threads if t.kind == "main"}

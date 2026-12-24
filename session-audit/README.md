@@ -72,6 +72,11 @@ project names and paths. Its reports still describe private work: keep them loca
   first appear after the window's first session or last appear before its last one. **Denied but
   sent** compares the newest tool list any session logged (a resumed session logs a new one) with
   the deny rules.
+- **Copied sessions:** a session branched from another starts with a copy of its history. The shared
+  requests, turns, results and compactions count once, for the session that has them in its middle.
+  If both start with them, the shorter session counts as the copy.
+- **Falling totals:** a deleted transcript takes its requests out of every later report. Save a
+  baseline for figures you need to keep.
 - **By model:** one row per model and effort level. Tool calls and results belong to the request that made them. Context added is the
   growth from one request to the next on the same model, without compactions.
 - **Output cap:** a shell result over the cap saves its carry cost beyond a 2,000-character preview.

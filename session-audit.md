@@ -208,4 +208,6 @@ After a change has been in use for a few weeks, run `python session-audit/audit.
 --compare <earlier since>:<until>`. Replace the figures above in place. Claude Code deletes old
 transcripts (30 days by default), so the November baseline can no longer be recomputed.
 `session-audit/baselines/` keeps the headline figures of later periods, written with `--save` and
-usable with `--compare <file>`; save one before each change that will be judged weeks later.
+usable with `--compare <file>`; save one before each change that will be judged weeks later. Sessions
+deleted before then disappear from reports at once, so a period's totals can fall; the saved file is then
+the fuller record.
