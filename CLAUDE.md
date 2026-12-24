@@ -16,6 +16,8 @@ measured, unused startup tools cut, startup watch on; compact trial to Dec 26 (`
   decision; `code-nav-trial/` holds its frozen questions, answer keys and harness spec.
 - `superpowers-trial.md` — finished Superpowers trial: task, arms, success measure and results;
   `superpowers-trial/` holds the task spec, hidden acceptance tests and harness spec.
+- `iphone-testing-trial.md` — active trial: Claude testing apps on the real iPhone with iphone-control; choice,
+  setup, limits and gate. `.github/workflows/iphone-control-build.yml` builds the tool.
 - `harness/` — reusable headless A/B trial runner, answer grader and tests; each trial keeps its
   `spec.json` beside its tasks. Read `harness/README.md` before running or planning a trial.
 - `session-audit.md` — measured baseline of where Claude Code's context cost goes and what to
