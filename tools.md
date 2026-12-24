@@ -147,7 +147,7 @@ There is no installation backlog. The next move depends on the first real bottle
   shell-by-program line → trial a shell-output filter such as rtk. The baseline (`session-audit.md`)
   found no repeated-read waste, so automatic or structural memory stays out.
 - Broad multi-file reading cost → resume `router/` with its broad-task benchmark (`router/todo.md`).
-- Startup items never used (`session-audit.md`) → trim them with native settings after the window trial.
+- New startup items never used (`session-audit.md`) → trim them with native settings, as done in December.
 - Meaningful multi-provider cost or availability problem → trial OpenRouter manually before adding
   routing infrastructure.
 

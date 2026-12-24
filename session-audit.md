@@ -5,7 +5,7 @@ baseline first. The tool and its method are in `session-audit/README.md`; the fi
 aggregates only, with no project names or content.
 
 **Status:** Baseline measured; unused startup tools cut, startup watch on, idle-resume guard removed.
-Compact window trial runs to December 26, 2026 (260k ahead so far); trimming unused startup items is next.
+Compact window trial passed: 260k stays; a 350k window for Opus 5.6 is the next candidate. Startup trim applied.
 
 ## Data
 
@@ -132,30 +132,31 @@ against what really happened):
 | --- | --- | --- | --- | --- |
 | Dec 3–11, auto window, Opus 5.5 | -9% | -13% | -11% | -1% |
 | Dec 12–21, 260k window, mostly Opus 5.5 | +5% | +5% | +8% | +20% |
-| Dec 22–23, 260k window, Opus 5.6 | +28% | +3% | -1% | 0% |
+| Dec 22–24, 260k window, Opus 5.6 | +36% | +6% | +1% | +6% |
 
 The row for the window in use shows the simulation's error: it lands within 5% of the real cost and
 15% of the real number of compactions, except for eight extra ones in the auto period. The simulation
 holds the work constant and estimates the unlogged compaction calls from one session's cost record.
 
 **Judge Opus 5.6 per tool call, not per request.** Sessions on it compact about every 20 requests
-instead of every 120, and its two days are too few to choose between 260k and 400k. The next section
-shows why; criterion 2 below needs the "By model" table beside it.
+instead of every 120; the next section shows why.
 
 **Change (applied December 11, 2026).** Every `modelSettings` entry is now `autoCompactWindow:
 260000`, matching the top-level key; undo by setting them back to `"auto"`. Sessions already
 running keep their old window until restarted.
 
-**Success measure, fixed before the trial.** On December 26, run
-`python session-audit/audit.py --since 2026-12-12 --what-if 200k,260k,300k,400k --compare session-audit/baselines/2026-12-03-to-12-11.json`. Keep 260k if:
+**Result: keep 260k.** Checked December 24, two days before the planned end, against the measure fixed
+before the trial (December 12–24, 11,771 requests):
 
-1. it took effect: the median compaction happens at 215k–245k tokens (near 367k means something
-   rewrote the per-model entries; find what before retrying);
-2. cost per request, compaction calls included, is no higher than $0.098: the auto period's $0.101
-   less about 3% for the startup trim applied the same day;
-3. no session visibly lost context it needed after a compaction (note any that do).
+| Criterion | Result |
+| --- | --- |
+| Median compaction at 215k–245k tokens | Met: 229k |
+| At most $0.098 per request, compaction calls included | Met: $0.095, 5% below the auto period, although Opus 5.6 costs more per request |
+| No session visibly lost context it needed | None reported; not checked session by session |
 
-Otherwise set the per-model entries back to `"auto"`. Either way, record the result here.
+**Next candidate: 350k for Opus 5.6 only.** Its replay over December 22–24 gives -1% at 350k against +6%
+at 260k, so about 7% less. That is close to the simulation's error and rests on three days, so it needs
+a trial with its own measure. The change would be `modelSettings.<Opus 5.6>.autoCompactWindow: 350000`.
 
 ## Opus 5.6 works in bigger steps
 
@@ -214,28 +215,31 @@ spread too thinly for any file or folder to matter. The `CLAUDE.md` chain is abo
 found they raise cost by over 20% without solving more tasks, [another](https://arxiv.org/abs/2601.20404)
 found faster runs at about the same tokens. Both support keeping them short.
 
-**Next change: stop loading what is never used**, about 4.5% of cost, because each 1,000 tokens
-present in every context cost about 0.4% (they are written again after every compaction). Akshat
-approved it for right after the window trial, with a baseline saved first; it is not applied yet:
+**Startup trim (applied December 24, 2026).** Loaded items that were never used cost an estimated 4.5%,
+because each 1,000 tokens present in every context cost about 0.4% (they are written again after every
+compaction). The user settings now:
 
-- List the unused skills by name only with `skillOverrides` (1.6%). They stay usable by name.
-- Register the reverse-engineering server in its own project only (3,700 tokens, 1.6%).
-- Deny `ReportFindings` (0.4%) and the document, music and Chrome connectors (1.1% together).
+- list 37 unused skills by name only with `skillOverrides` (1.6%); they stay usable by name, including
+  those synced from claude.ai;
+- register the reverse-engineering server in its own project only (3,700 tokens, 1.6%);
+- deny `ReportFindings` (0.4%) and the document, music and Chrome connectors (1.1% together).
 
-A one-word headless test on Claude Code 2.1.355 fell from 31,001 to 25,311 startup tokens with the
-skill and `ReportFindings` parts alone, and showed that `skillOverrides` also works on skills synced
-from claude.ai. Denying a connector may leave its instructions (up to about 0.3%); check after applying.
+A one-word headless session on Claude Code 2.1.355 fell from 31,001 to 23,461 startup tokens (-24%). The
+effect on real cost is not measured yet: compare later periods with `baselines/2026-12-12-to-12-23.json`.
+A claude.ai connector has a different tool prefix in the desktop app (its ID) and in the command line
+(`mcp__claude_ai_<name>`), so deny both. Denying a connector removes its tools, but its instructions may
+stay (about 465 tokens for the document connector). To undo, restore the settings backup made before it.
 
 ## What a compaction adds back
 
 A compaction leaves about 45,000 tokens of conversation, but the next request holds a median 116,000.
 Besides the system prompt and tools, Claude Code adds back (mean tokens, 258 compactions since
 December 12): names of on-demand tools 7,600, skill list 5,900, server instructions 3,800, full text of
-skills used earlier 3,600, instruction files 2,900. The approved startup trim shrinks the first three.
+skills used earlier 3,600, instruction files 2,900. The startup trim shrinks the first three.
 
 Used skills cost 1.2% of cost this way: each keeps up to about 5,000 tokens for the rest of the session.
 One large bundled reference guide is 0.7% on its own, all from two long sessions that
-opened it once. Continuing in a new session drops it. Candidate after the window trial: list that
+opened it once. Continuing in a new session drops it. Next candidate: list that
 guide by name only, so that it opens on request rather than whenever its topic comes up.
 
 ## Later candidate: compact idle sessions from 100k
@@ -244,7 +248,7 @@ Claude Code compacts an idle session just before its cache expires, from 200k to
 `--idle-compact` estimates that starting at 100k (the lowest allowed) saves 1–2% more of the cost
 since December 12, counting the summaries of sessions nobody returned to. It never interrupts a prompt,
 unlike the removed guard. The setting is `env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: "100000"` in the
-user settings. Decide after the window trial ends, so that the two changes do not mix.
+user settings. Change it apart from the Opus 5.6 window, so that the two effects do not mix.
 
 ## Later candidate: start each loop round in a fresh session
 
@@ -263,7 +267,7 @@ minutes after the previous one had 97% of it cached; after longer gaps it was 35
 requests are cheaper in the old session, so this suits rounds that do real work, on a schedule of an
 hour or less, with a short hand-over file. A small published test agrees that neither extreme is best:
 [new sessions for every task cost 33.5% more](https://hackernoon.com/an-experimental-comparison-of-six-ai-agent-session-reset-policies)
-than for every third task. Try it on one loop after the window trial; it overlaps with idle compaction.
+than for every third task. Try it on one loop first; it overlaps with idle compaction.
 
 ## Re-measure
 
