@@ -5,7 +5,7 @@ baseline first. The tool and its method are in `session-audit/README.md`; the fi
 aggregates only, with no project names or content.
 
 **Status:** Baseline measured; unused startup tools cut, startup watch on, idle-resume guard removed.
-Compact window trial passed: 260k stays; a 350k window for Opus 5.6 is the next candidate. Startup trim applied.
+Compact window 260k confirmed; a 350k trial for Opus 5.6 only is running. Startup trim applied.
 
 ## Data
 
@@ -154,9 +154,24 @@ before the trial (December 12–24, 11,771 requests):
 | At most $0.098 per request, compaction calls included | Met: $0.095, 5% below the auto period, although Opus 5.6 costs more per request |
 | No session visibly lost context it needed | None reported; not checked session by session |
 
-**Next candidate: 350k for Opus 5.6 only.** Its replay over December 22–24 gives -1% at 350k against +6%
-at 260k, so about 7% less. That is close to the simulation's error and rests on three days, so it needs
-a trial with its own measure. The change would be `modelSettings.<Opus 5.6>.autoCompactWindow: 350000`.
+**Running trial: 350k for Opus 5.6 only (applied December 24, 2026).** Its replay over December 22–24
+gives -1% at 350k against +6% at 260k, so about 7% less, which is close to the simulation's error and
+rests on three days. The setting is `modelSettings.claude-opus-5-6.autoCompactWindow: 350000`; a debug
+log confirmed that new Opus 5.6 sessions use it and Opus 5.5 keeps 260k. Sessions already running may
+keep the old window until restarted. To undo, remove that entry.
+
+Success measure, fixed before the trial. Check it once Opus 5.6 has compacted at least 50 times near the
+new size, over at least three sessions, with
+`python session-audit/audit.py --since 2026-12-25 --what-if 260k,300k,350k,400k --compare session-audit/baselines/2026-12-22-to-12-24.json`.
+Keep 350k if:
+
+1. the median Opus 5.6 compaction in sessions started after the change happens at 300k–335k tokens;
+2. the replay of the trial period puts 350k at least 3 points below 260k;
+3. cost per tool call is no higher than before at the same effort ($0.087 high, $0.064 medium);
+4. no session visibly got worse with the longer context.
+
+Otherwise remove the entry. The startup trim, applied the same day, also lowers cost per tool call a
+little, so criterion 2 decides and criterion 3 only guards against a rise.
 
 ## Opus 5.6 works in bigger steps
 
