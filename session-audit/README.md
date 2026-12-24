@@ -77,7 +77,8 @@ and `--redact` also drops project names, file names and paths. Its reports still
 - **Loaded but never used:** connectors, built-in tools and skills in the lists every context starts
   with, sized from the newest tool list, deferred tool names, connector instructions and skill
   listing. Their price is a cache write at the start and after each compaction plus a read by every
-  other request. An item none of the five newest sessions loads is left out. `--redact` drops them,
+  other request. An item that fewer than half of the five newest sessions load is left out, as is a tool
+  no session starts with (loaded on demand). `--redact` drops them,
   since connector names can identify accounts.
 - **After a compaction:** size of the next request and the part of it written to the cache again.
 - **Quiet scheduled turns:** no edit tool, delegation or message, and no shell command that looks as if

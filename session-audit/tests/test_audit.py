@@ -551,6 +551,17 @@ class ScopeTests(Base):
         self.assertFalse({x["item"]: x for x in report["ALL"]["loaded_items"]}["idle"]["still_loaded"])
         self.assertNotIn("never called", audit.markdown(report))
 
+    def test_items_loaded_on_demand_are_not_reported(self):
+        for i in range(audit.NEWEST_SESSIONS):
+            log = Log(session=f"s{i}")
+            tools = [{"name": "Always", "d": "x" * 3_000}]
+            log.add(type="api-request-shape", timestamp=ts(i), shape={"tools": tools}).request(i, w1h=50_000)
+            tools.append({"name": "OnDemand", "d": "x" * 3_000})
+            log.add(type="api-request-shape", timestamp=ts(i), shape={"tools": tools}).request(i, read=50_000).write(self.root)
+        text = audit.markdown(self.report())
+        self.assertRegex(text, r"never called in the period .*tool: Always")
+        self.assertNotIn("OnDemand", text.split("never called")[1].splitlines()[0])
+
     def test_quiet_scheduled_turns(self):
         log = Log()
         for i, tool in enumerate([("Bash", {"command": "git status; ls 2>/dev/null; echo a => b"}), ("Bash", {"command": "git commit -m x"}),

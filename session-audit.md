@@ -203,7 +203,7 @@ where structure could matter:
 | --- | --- |
 | Printed contents of all files, 11,800 different ones in 35,000 reads (273 tokens each on average) | 9.5% |
 | The costliest single file | 0.3% |
-| Connectors and tools loaded in current sessions but never called | about 4.5% |
+| Connectors and tools loaded in current sessions but never called | 3.6% |
 | 36 of 43 listed skills, never used (4,300 tokens) | 1.6% |
 | Context written to the cache again after compactions (75k of a median 116k tokens, 244 times) | 14% |
 | Scheduled turns that edited, committed, sent and delegated nothing (222 of 454) | 2% |
@@ -214,13 +214,17 @@ spread too thinly for any file or folder to matter. The `CLAUDE.md` chain is abo
 found they raise cost by over 20% without solving more tasks, [another](https://arxiv.org/abs/2601.20404)
 found faster runs at about the same tokens. Both support keeping them short.
 
-**Next change: stop loading what is never used**, up to about 6%, because each 1,000 tokens present in
-every context cost about 0.4% (they are written again after every compaction). Largest first: the
-reverse-engineering server (3,800 tokens, 1.8%; register it only in its own project), the skills (1.6%;
-`skillOverrides` can list one by name only or hide it, not yet confirmed for skills synced from
-claude.ai), `Monitor` (0.7%), the document connector (0.6%), `ReportFindings` (0.4%), and the Chrome
-and music connectors (0.3% each). These are user settings, so apply them after the window trial, with
-a baseline saved first, and keep any the user wants on hand.
+**Next change: stop loading what is never used**, about 4.5% of cost, because each 1,000 tokens
+present in every context cost about 0.4% (they are written again after every compaction). Akshat
+approved it for right after the window trial, with a baseline saved first; it is not applied yet:
+
+- List the unused skills by name only with `skillOverrides` (1.6%). They stay usable by name.
+- Register the reverse-engineering server in its own project only (3,700 tokens, 1.6%).
+- Deny `ReportFindings` (0.4%) and the document, music and Chrome connectors (1.1% together).
+
+A one-word headless test on Claude Code 2.1.355 fell from 31,001 to 25,311 startup tokens with the
+skill and `ReportFindings` parts alone, and showed that `skillOverrides` also works on skills synced
+from claude.ai. Denying a connector may leave its instructions (up to about 0.3%); check after applying.
 
 ## Later candidate: compact idle sessions from 100k
 

@@ -95,7 +95,7 @@ WINDOW_TOLERANCE = 0.1  # share of the window by which compaction may miss its e
 PARALLEL_MIN_BYTES = 20_000_000  # below this, starting worker processes costs more than it saves
 IDLE_COMPACT_DEFAULT = 200_000  # Claude Code compacts an idle session from this size (env CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS)
 STARTUP_CHANGE_MIN_TOKENS = 500  # smaller startup parts that appear or go are not reported
-NEWEST_SESSIONS = 5  # an item none of the newest sessions loads any more is history, not waste
+NEWEST_SESSIONS = 5  # an item fewer than half of the newest sessions load is history, not waste
 UNUSED_MIN_TOKENS = 200  # smaller unused items are left out of the report
 CONNECTOR_NAME = re.compile(r'This connector is named "([^"\n]{1,60})"')
 SKILL_ENTRY = re.compile(r"^- ([\w:. ()-]+?): .*?(?=^- [\w:. ()-]+?: |\Z)", re.S | re.M)
@@ -796,7 +796,8 @@ def loaded_items(threads: list[Thread]) -> list[dict]:
     tokens, cost = defaultdict(list), Counter()
     carried = [t for t in threads if t.kind == "main" and (t.last_tools or t.listed)]
     newest = {id(t) for t in sorted(carried, key=lambda t: t.requests[-1].ts or 0)[-NEWEST_SESSIONS:]}
-    current = set()
+    current: Counter = Counter()
+    at_start = set().union(*(t.startup_tools for t in threads))  # others are loaded on demand, only where wanted
     for t in threads:
         names.update(t.connector_names)
         for tool, n in t.tool_calls.items():
@@ -807,19 +808,20 @@ def loaded_items(threads: list[Thread]) -> list[dict]:
             continue
         here: Counter = Counter()
         for tool, chars in (t.last_tools[1] if t.last_tools else {}).items():
-            here[connector_of(tool) or "tool: " + tool] += chars / TOOL_CHARS_PER_TOKEN
+            if tool in at_start:
+                here[connector_of(tool) or "tool: " + tool] += chars / TOOL_CHARS_PER_TOKEN
         for server, sizes in t.listed.items():
             here[server] += sizes.get("names", 0) / TOOL_CHARS_PER_TOKEN + sizes.get("instructions", 0) / CHARS_PER_TOKEN
         price = constant_price(t)
         if id(t) in newest:
-            current |= set(here)
+            current.update(here.keys())
         for item, size in here.items():
             tokens[item].append(size)
             cost[item] += size * price
     for k in [k for k in tokens if k.startswith("skill: ") and ":" in k[7:]]:  # a plugin skill can be started by its short name
         calls[k] += calls["skill: " + k.rsplit(":", 1)[1]]
     return [{"item": names.get(k, k), "tokens_mean": round(sum(tokens[k]) / len(tokens[k])), "sessions": len(tokens[k]),
-             "calls": calls[k], "still_loaded": k in current, "share_of_cost": share(v, total)} for k, v in cost.most_common()]
+             "calls": calls[k], "still_loaded": 2 * current[k] >= len(newest) > 0, "share_of_cost": share(v, total)} for k, v in cost.most_common()]
 
 
 def quiet_turns(threads: list[Thread], starter: str = "schedule or loop") -> dict | None:
