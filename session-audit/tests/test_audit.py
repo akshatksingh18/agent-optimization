@@ -510,6 +510,84 @@ class ScopeTests(Base):
         self.assertEqual([t.session for t in one], ["s0", "s1", "s2", "s3"])
         self.assertEqual(one, many)
 
+    def lists(self, log, minute=0):
+        """The lists Claude Code adds to every context: connector tool names, instructions and skills."""
+        for att in ({"type": "deferred_tools_delta", "addedLines": ["mcp__used__look", "mcp__idle__" + "a" * 2_889]},
+                    {"type": "mcp_instructions_delta", "addedNames": ["id:le"], "addedBlocks": ["x"]},
+                    {"type": "mcp_instructions_delta", "addedNames": ["0a1b2c3d-1111"],
+                     "addedBlocks": ['This connector is named "Music".' + SECRET + "y" * 3_955]},
+                    {"type": "skill_listing", "content": f"- pack:short: {SECRET} " + "d" * 400 + "\n- never: " + "e" * 391 + "\n- typed: f\n"}):
+            log.add(type="attachment", timestamp=ts(minute), attachment=att)
+        return log
+
+    def test_loaded_items_never_used(self):
+        log = self.lists(Log())
+        log.user_text("<command-name>/typed</command-name>", 0, turnOrigin="human")
+        log.request(1, w1h=50_000, tools=[("mcp__used__look", {}), ("Skill", {"skill": "short"})])
+        log.request(2, read=50_000, w1h=1_000).compact(3)
+        self.lists(log, 3).request(4, w1h=60_000).write(self.root)
+        report = self.report()
+        rows = {x["item"]: x for x in report["ALL"]["loaded_items"]}
+        self.assertEqual(rows["idle"]["tokens_mean"], 1_000)  # 2,900 characters of names, listed twice but counted once
+        self.assertEqual({k: rows[k]["calls"] for k in ("used", "idle", "Music", "skill: pack:short", "skill: never", "skill: typed")},
+                         {"used": 1, "idle": 0, "Music": 0, "skill: pack:short": 1, "skill: never": 0, "skill: typed": 1})
+        # Written at the start and again after the compaction, read by the one request between.
+        inp, _, read = audit.PRICES["claude-opus-5-5"]
+        price = (2 * inp + read + 2 * inp) / 1e6
+        self.assertAlmostEqual(rows["idle"]["share_of_cost"], 1_000 * price / report["ALL"]["cost_usd"], places=2)
+        text = audit.markdown(report)
+        self.assertRegex(text, r"never called in the period .*idle 1,000")
+        self.assertIn("never used in the period: 1, together 100 tokens", text)
+        self.assertNotIn(SECRET, text + json.dumps(report))
+        self.assertNotIn("Music", json.dumps(audit.redact(report)))
+
+    def test_items_no_longer_loaded_are_not_reported(self):
+        self.lists(Log(session="old")).request(0, w1h=50_000).write(self.root)
+        for i in range(audit.NEWEST_SESSIONS):
+            log = Log(session=f"new{i}")
+            log.add(type="attachment", timestamp=ts(10), attachment={"type": "deferred_tools_delta", "addedLines": ["mcp__used__look"]})
+            log.request(10 + i, w1h=50_000).write(self.root)
+        report = self.report()
+        self.assertFalse({x["item"]: x for x in report["ALL"]["loaded_items"]}["idle"]["still_loaded"])
+        self.assertNotIn("never called", audit.markdown(report))
+
+    def test_quiet_scheduled_turns(self):
+        log = Log()
+        for i, tool in enumerate([("Bash", {"command": "git status; ls 2>/dev/null; echo a => b"}), ("Bash", {"command": "git commit -m x"}),
+                                  ("Edit", {"file_path": "a.py"}), ("Read", {"file_path": "a.py"})]):
+            log.user_text("go", i, turnOrigin="scheduled").request(i, w1h=10_000, tools=[tool])
+        log.user_text("go", 5, turnOrigin="human").request(5, w1h=10_000).write(self.root)
+        quiet = self.report()["ALL"]["quiet_scheduled_turns"]
+        # Only the commit and the edit act; "2>/dev/null" and "=>" are not redirects into a file.
+        self.assertEqual((quiet["turns"], quiet["quiet"]), (4, 2))
+        self.assertAlmostEqual(quiet["quiet_share_of_cost"], 0.4, places=2)
+
+    def test_acting_commands(self):
+        for command in ("git -C repo commit -m x", "sed -i s/a/b/ f", "gh pr create", "echo a > b.txt", "cat > $T/x <<'E'", "Set-Content a b",
+                        "python - <<'E'\nopen(p).write(s)\nE", "rm -rf x"):
+            self.assertTrue(audit.acts("Bash", {"command": command}), command)
+        for command in ("git log --oneline", "ls 2>/dev/null", "python x.py 2>&1 | tail -3", "grep -n commit a.md", "gh run list", "cat a >/dev/null"):
+            self.assertFalse(audit.acts("Bash", {"command": command}), command)
+
+    def test_after_compaction(self):
+        Log().request(0, w1h=50_000).compact(1).request(2, read=20_000, w1h=30_000).write(self.root)
+        after = self.report()["ALL"]["after_compaction"]
+        self.assertEqual((after["count"], after["prompt_median"], after["written_median"]), (1, 50_002, 30_000))
+        self.assertAlmostEqual(after["write_share_of_cost"], 30 / 80, places=1)
+
+    def test_costliest_files(self):
+        log = Log().request(0, w1h=50_000, tools=[("Read", {"file_path": "C:\\work\\big.py"}),
+                                                 ("Bash", {"command": "sed -n 1,9p src/big.py docs/a.md"}),
+                                                 ("Bash", {"command": f"git log {SECRET}.py"})])
+        log.result(0, 0, 8_000).result(0, 1, 8_000).result(0, 2, 8_000).request(1, read=50_000, w1h=6_000).write(self.root)
+        self.assertNotIn("costliest_files", self.report()["ALL"])
+        report = self.report("--files", "1")
+        rows = report["ALL"]["costliest_files"]
+        self.assertEqual([(x["file"], x["reads"], x["tokens_per_read"]) for x in rows], [("big.py", 2, 1_500), ("all 2 files", 3, 1_333)])
+        self.assertIn("| big.py | 2 |", audit.markdown(report))
+        self.assertNotIn("big.py", json.dumps(audit.redact(report)))
+        self.assertNotIn(SECRET, json.dumps(report))
+
     def test_output_is_utf8_when_piped(self):
         Log().request(0, w1h=20_000).write(self.root)
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}

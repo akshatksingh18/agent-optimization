@@ -95,6 +95,19 @@ WINDOW_TOLERANCE = 0.1  # share of the window by which compaction may miss its e
 PARALLEL_MIN_BYTES = 20_000_000  # below this, starting worker processes costs more than it saves
 IDLE_COMPACT_DEFAULT = 200_000  # Claude Code compacts an idle session from this size (env CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS)
 STARTUP_CHANGE_MIN_TOKENS = 500  # smaller startup parts that appear or go are not reported
+NEWEST_SESSIONS = 5  # an item none of the newest sessions loads any more is history, not waste
+UNUSED_MIN_TOKENS = 200  # smaller unused items are left out of the report
+CONNECTOR_NAME = re.compile(r'This connector is named "([^"\n]{1,60})"')
+SKILL_ENTRY = re.compile(r"^- ([\w:. ()-]+?): .*?(?=^- [\w:. ()-]+?: |\Z)", re.S | re.M)
+COMMAND_NAME = re.compile(r"<command-name>/?([\w:-]+)</command-name>")
+READ_PROGRAMS = {"cat", "sed", "grep", "rg", "head", "tail", "awk", "nl", "less", "get-content", "select-string"}
+FILE_NAME = re.compile(r"""[^\s"'`|;&<>()*?=,:\\/]+\.[A-Za-z][A-Za-z0-9]{0,5}(?![\w/\\])""")
+# Tool calls that show a turn did something: anything that can change a file, a repository or another session.
+ACTING_TOOLS = EDIT_TOOLS | {"Agent", "Task", "SendMessage", "CronCreate", "CronDelete", "SendUserFile", "PushNotification"}
+ACTING_COMMAND = re.compile(
+    r"\bgit\b[^|;&\n]*\b(?:commit|push|merge|tag|revert)\b|\bsed\s+-i|\bgh\s+\w+\s+(?:create|merge|comment|edit|close|rerun|run|upload)\b"
+    r"|\b(?:Set|Add|Clear)-Content\b|\bOut-File\b|\b(?:New|Remove|Move|Copy|Rename)-Item\b|\b(?:rm|mv|cp|tee)\s"
+    r"|\.write(?:_text|_bytes)?\(|(?<![-=&0-9])>{1,2}\s*(?!/dev/null|\$null|[&=])[\w\"'$./~]", re.I)
 TRANSIENT_PARTS = ("other messages", "environment and git status", "MCP servers still connecting")
 
 
@@ -125,6 +138,7 @@ class Request:
     effort: str = "not recorded"
     skill: str | None = None
     auto_compacted_from: int = 0  # context size when auto-compaction ran just before this request, else 0
+    turn: int = 0  # number of the turn within its thread
 
     @property
     def prompt(self) -> int:
@@ -181,6 +195,11 @@ class Thread:
     turns: Counter = field(default_factory=Counter)  # what started a turn -> prompts
     limit_hits: set[tuple[str, int]] = field(default_factory=set)  # (limit type, reset time) of refused requests
     request_ids: list[str] = field(default_factory=list)
+    acting_turns: set[int] = field(default_factory=set)  # turns that edited, committed, sent or delegated something
+    listed: dict[str, dict[str, int]] = field(default_factory=dict)  # connector -> {"names", "instructions": characters}
+    skill_uses: Counter = field(default_factory=Counter)  # skill -> times Claude or the user started it
+    connector_names: dict[str, str] = field(default_factory=dict)  # connector ID -> the name it gives itself
+    file_reads: list[tuple[int, str, int]] = field(default_factory=list)  # (next request index, file name, chars)
 
 
 # ---------------------------------------------------------------- parsing
@@ -220,6 +239,54 @@ def tool_part(name: str) -> str:
         server = name.split("__")[1] if name.count("__") >= 2 else name[5:]
         return "MCP tools: " + ("account connector" if CONNECTOR_ID.match(server) else server)
     return "tool: " + name
+
+
+def connector_of(name: str) -> str | None:
+    """The MCP server a tool belongs to, or None for a built-in tool."""
+    return name.split("__")[1] if name.startswith("mcp__") and name.count("__") >= 2 else None
+
+
+def files_read(name: str, inp: dict) -> list[str]:
+    """Names (without folders) of the files a tool call printed; empty when it did not read files."""
+    if name == "Read":
+        return [re.split(r"[\\/]", str(inp.get("file_path") or "?"))[-1]]
+    command = str(inp.get("command", ""))
+    if name not in SHELL_TOOLS or shell_program(command) not in READ_PROGRAMS:
+        return []
+    return sorted(set(FILE_NAME.findall(command)))
+
+
+def acts(name: str, inp: dict) -> bool:
+    """True when a tool call may have changed something. Unclear shell commands count as acting."""
+    return name in ACTING_TOOLS or (name in SHELL_TOOLS and bool(ACTING_COMMAND.search(str(inp.get("command", "")))))
+
+
+def listed_connectors(attachment: dict, th: Thread) -> None:
+    """Record how many characters each connector and skill adds to the lists every context starts with."""
+    sizes: Counter = Counter()
+    if attachment.get("type") == "deferred_tools_delta":
+        kind = "names"
+        for entry in attachment.get("addedLines") or attachment.get("addedNames") or []:
+            server = connector_of(str(entry))
+            if server:
+                sizes[server] += len(str(entry)) + 1
+    elif attachment.get("type") == "mcp_instructions_delta":
+        kind = "instructions"
+        blocks = [str(b) for b in attachment.get("addedBlocks") or []]
+        for server, text in zip(attachment.get("addedNames") or [], blocks):
+            server = re.sub(r"[^\w-]", "_", str(server))
+            sizes[server] += len(text)
+            own = CONNECTOR_NAME.search(text)
+            if own:
+                th.connector_names[server] = own[1]
+    elif attachment.get("type") == "skill_listing" and isinstance(attachment.get("content"), str):
+        kind = "instructions"
+        sizes.update({"skill: " + m[1]: len(m[0]) for m in SKILL_ENTRY.finditer(attachment["content"])})
+    else:
+        return
+    for server, size in sizes.items():
+        row = th.listed.setdefault(server, {})
+        row[kind] = max(row.get(kind, 0), size)
 
 
 def turn_starter(ev: dict) -> str | None:
@@ -295,6 +362,7 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
     th = Thread(session=session, project="", kind=kind)
     compact_pending = None  # context size at a compaction no request has followed yet (0 unless automatic)
     starter = "not recorded"
+    turn = 0
     compact_marks: dict[str, int] = {}
     for line in lines(path):
         try:
@@ -316,6 +384,7 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
             isinstance(c, dict) and c.get("type") == "tool_result" for c in content))
         started_by = turn_starter(ev) if prompt and kind == "main" else None
         starter = started_by or starter
+        turn += bool(started_by)
         if ts is not None and ((since is not None and ts < since) or (until is not None and ts >= until)):
             continue
         if copied and t == "assistant" and ev.get("requestId") in copied:
@@ -328,6 +397,8 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
         quota = ev.get("quotaLimits")
         if isinstance(quota, dict) and quota.get("status") == "rejected" and isinstance(quota.get("resetsAt"), (int, float)):
             th.limit_hits.add((str(quota.get("rateLimitType") or "unknown"), int(quota["resetsAt"])))
+        if t == "attachment" and isinstance(ev.get("attachment"), dict):
+            listed_connectors(ev["attachment"], th)
         if t == "api-request-shape" and ts is not None:
             tools = [x for x in (ev.get("shape") or {}).get("tools") or [] if isinstance(x, dict)]
             th.last_tools = (ts, {str(x.get("name", "?")): len(json.dumps(x)) for x in tools})
@@ -366,12 +437,16 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
                 usage_by_req[rid] = (u, {"ts": ts, "model": msg.get("model", "?"), "speed": u.get("speed") or "standard",
                                          "starter": "subagents" if kind == "subagent" else starter,
                                          "effort": str(ev.get("effort") or "not recorded"),
-                                         "skill": ev.get("attributionSkill")})
+                                         "skill": ev.get("attributionSkill"), "turn": turn})
             for c in msg.get("content") or []:
                 if isinstance(c, dict) and c.get("type") == "tool_use":
                     name = c.get("name", "?")
                     th.tool_calls[name] += 1
                     tool_names[c.get("id", "")] = (name, c.get("input") or {})
+                    if name == "Skill":
+                        th.skill_uses[str((c.get("input") or {}).get("skill"))] += 1
+                    if acts(name, c.get("input") or {}):
+                        th.acting_turns.add(turn)
                     if name in EDIT_TOOLS:
                         target = norm_path(str((c.get("input") or {}).get("file_path", "")))
                         for key in [k for k in seen_reads if k[0] == target]:
@@ -379,6 +454,8 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
         elif t == "user":
             msg = ev.get("message") or {}
             content = msg.get("content")
+            if isinstance(content, str):
+                th.skill_uses.update(COMMAND_NAME.findall(content))
             if not isinstance(content, list):
                 continue
             for c in content:
@@ -388,6 +465,8 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
                 size = result_chars(c)
                 th.tool_output_chars[name] += size
                 th.results.append((len(order), name, size))
+                files = files_read(name, inp)
+                th.file_reads += [(len(order), f, size // len(files)) for f in files]
                 if c.get("is_error"):
                     th.tool_errors[name] += 1
                 if size >= BIG_OUTPUT_CHARS:
@@ -413,7 +492,8 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
         th.requests.append(Request(meta["ts"], meta["model"], int(u.get("input_tokens") or 0),
                                    int(u.get("cache_read_input_tokens") or 0), w5, w1,
                                    int(u.get("output_tokens") or 0), rid in compact_marks, meta["speed"],
-                                   meta["starter"], meta["effort"], meta["skill"], compact_marks.get(rid, 0)))
+                                   meta["starter"], meta["effort"], meta["skill"], compact_marks.get(rid, 0),
+                                   meta["turn"]))
     return th if th.requests else None
 
 
@@ -702,6 +782,88 @@ def session_rows(threads: list[Thread], count: int) -> list[dict]:
     return sorted(rows, key=lambda x: -x["cost_usd"])[:count]
 
 
+def constant_price(th: Thread) -> float:
+    """What one token present in every context of a thread costs: written at the start and after each
+    compaction, read by every other request."""
+    return sum(r.write_rate if i == 0 or r.after_compact else r.rates["read"] for i, r in enumerate(th.requests))
+
+
+def loaded_items(threads: list[Thread]) -> list[dict]:
+    """Connectors and built-in tools every session carries: tokens, share of cost and calls, costliest first."""
+    total = sum(r.cost for t in threads for r in t.requests)
+    calls: Counter = Counter()
+    names: dict[str, str] = {}
+    tokens, cost = defaultdict(list), Counter()
+    carried = [t for t in threads if t.kind == "main" and (t.last_tools or t.listed)]
+    newest = {id(t) for t in sorted(carried, key=lambda t: t.requests[-1].ts or 0)[-NEWEST_SESSIONS:]}
+    current = set()
+    for t in threads:
+        names.update(t.connector_names)
+        for tool, n in t.tool_calls.items():
+            calls[connector_of(tool) or "tool: " + tool] += n
+        for skill, n in t.skill_uses.items():
+            calls["skill: " + skill] += n
+        if t.kind != "main":
+            continue
+        here: Counter = Counter()
+        for tool, chars in (t.last_tools[1] if t.last_tools else {}).items():
+            here[connector_of(tool) or "tool: " + tool] += chars / TOOL_CHARS_PER_TOKEN
+        for server, sizes in t.listed.items():
+            here[server] += sizes.get("names", 0) / TOOL_CHARS_PER_TOKEN + sizes.get("instructions", 0) / CHARS_PER_TOKEN
+        price = constant_price(t)
+        if id(t) in newest:
+            current |= set(here)
+        for item, size in here.items():
+            tokens[item].append(size)
+            cost[item] += size * price
+    for k in [k for k in tokens if k.startswith("skill: ") and ":" in k[7:]]:  # a plugin skill can be started by its short name
+        calls[k] += calls["skill: " + k.rsplit(":", 1)[1]]
+    return [{"item": names.get(k, k), "tokens_mean": round(sum(tokens[k]) / len(tokens[k])), "sessions": len(tokens[k]),
+             "calls": calls[k], "still_loaded": k in current, "share_of_cost": share(v, total)} for k, v in cost.most_common()]
+
+
+def quiet_turns(threads: list[Thread], starter: str = "schedule or loop") -> dict | None:
+    """Turns of one kind that edited, committed, sent and delegated nothing, and what they cost."""
+    cost: Counter = Counter()
+    acting = set()
+    for i, t in enumerate(threads):
+        for r in t.requests:
+            if r.starter == starter:
+                cost[i, r.turn] += r.cost
+        acting |= {(i, n) for n in t.acting_turns}
+    quiet = [v for k, v in cost.items() if k not in acting]
+    total = sum(r.cost for t in threads for r in t.requests)
+    return {"turns": len(cost), "quiet": len(quiet), "quiet_cost": round(sum(quiet), 2), "quiet_share_of_cost": share(sum(quiet), total),
+            "cost_per_quiet_turn": round(sum(quiet) / len(quiet), 2) if quiet else None} if cost else None
+
+
+def after_compaction(threads: list[Thread]) -> dict | None:
+    """What the first request after each compaction has to write to the cache again."""
+    reqs = [r for t in threads for r in t.requests if r.after_compact]
+    total = sum(r.cost for t in threads for r in t.requests)
+    return {"count": len(reqs), "prompt_median": median([r.prompt for r in reqs]), "written_median": median([r.written for r in reqs]),
+            "write_share_of_cost": share(sum(r.written * r.write_rate for r in reqs), total)} if reqs else None
+
+
+def file_rows(threads: list[Thread], count: int) -> list[dict]:
+    """Files whose printed contents cost most to carry, by project and file name (same names add up)."""
+    total = sum(r.cost for t in threads for r in t.requests)
+    cost, reads, chars = Counter(), Counter(), Counter()
+    for t in threads:
+        prices = carry_prices(t)
+        for pos, name, size in t.file_reads:
+            key = (t.project, name)
+            reads[key] += 1
+            chars[key] += size
+            if pos < len(prices):
+                cost[key] += size / CHARS_PER_TOKEN * prices[pos]
+    rows = [{"project": k[0], "file": k[1], "reads": reads[k], "tokens_per_read": round(chars[k] / reads[k] / CHARS_PER_TOKEN),
+             "cost_usd": round(v, 2), "share_of_cost": share(v, total)} for k, v in cost.most_common(count)]
+    return rows + [{"project": "", "file": f"all {len(cost)} files", "reads": sum(reads.values()),
+                    "tokens_per_read": round(sum(chars.values()) / max(sum(reads.values()), 1) / CHARS_PER_TOKEN),
+                    "cost_usd": round(sum(cost.values()), 2), "share_of_cost": share(sum(cost.values()), total)}]
+
+
 def periods(threads: list[Thread], by: str) -> list[dict]:
     """Main figures per UTC day, or per week starting Monday."""
     def key(ts: float) -> str:
@@ -974,6 +1136,8 @@ def redact(report: dict) -> dict:
         key = name if name == "ALL" else "project-" + hashlib.sha256(name.encode()).hexdigest()[:8]
         row = dict(row)
         row.pop("most_reread_paths", None)
+        row.pop("costliest_files", None)
+        row.pop("loaded_items", None)  # connector names can identify accounts
         if row.get("costliest_sessions"):
             code = lambda text: hashlib.sha256(text.encode()).hexdigest()[:8]
             row["costliest_sessions"] = [x | {"session": code(x["session"]), "project": "project-" + code(x["project"])}
@@ -1030,6 +1194,20 @@ def markdown(report: dict) -> str:
          f"- Raw tool output tokens: {listing(a['tool_output_tokens_by_tool'], num)}; outputs over 5,000 tokens: "
          f"{listing(a['big_outputs_by_tool'], str)}.",
          f"- Shell output tokens by program: {listing(a['shell_output_tokens_by_program'], num)}."]
+    idle = [x for x in a.get("loaded_items") or [] if not x["calls"] and x["still_loaded"]]
+    unused = [x for x in idle if x["tokens_mean"] >= UNUSED_MIN_TOKENS and not x["item"].startswith("skill: ")]
+    skills = [x for x in idle if x["item"].startswith("skill: ")]
+    if skills:
+        L.append(f"- Skills listed in current sessions but never used in the period: {len(skills)}, together "
+                 f"{num(sum(x['tokens_mean'] for x in skills))} tokens, {sum(x['share_of_cost'] for x in skills) * 100:.1f}% of cost "
+                 "(`--json` names them under `loaded_items`).")
+    if unused:
+        L.append("- Loaded in current sessions but never called in the period (tokens, share of cost): " + ", ".join(
+            f"{x['item']} {num(x['tokens_mean'])}, {x['share_of_cost'] * 100:.1f}%" for x in unused) + ".")
+    ac = a.get("after_compaction")
+    if ac:
+        L.append(f"- After a compaction the context starts at a median {num(ac['prompt_median'])} tokens, of which {num(ac['written_median'])} "
+                 f"are written to the cache again; those writes are {pct(ac['write_share_of_cost'])} of cost ({ac['count']} compactions).")
     sc = a.get("startup_changes") or {}
     if sc.get("changes"):
         L.append(f"- Startup parts that appeared or went between {sc['window'][0]} and {sc['window'][1]} (mean tokens while "
@@ -1050,6 +1228,10 @@ def markdown(report: dict) -> str:
           f"- Repeated file reads (same range, no edit or compaction between): {a['repeated_reads']}, about "
           f"{num(a['repeated_read_tokens'])} tokens.",
           f"- Tool errors (failed/calls): {listing(a['tool_errors'], str)}."]
+    qt = a.get("quiet_scheduled_turns")
+    if qt:
+        L.append(f"- Scheduled turns that edited, committed, sent and delegated nothing: {qt['quiet']} of {qt['turns']}, "
+                 f"{pct(qt['quiet_share_of_cost'])} of cost" + (f", ${qt['cost_per_quiet_turn']:,.2f} each" if qt["quiet"] else "") + ".")
     if a["unpriced_models"]:
         L.append("- No list price here, so priced as another model: "
                  + ", ".join(f"{k} as {v}" for k, v in a["unpriced_models"].items()) + ".")
@@ -1087,6 +1269,11 @@ def markdown(report: dict) -> str:
               "| --- | --- | --- | --- | --- | --- | --- |"]
         L += [f"| {x['session']} | {x['project']} | {x['first_day']} to {x['last_day']} | {num(x['requests'])} | ${x['cost_usd']:,.2f} | "
               f"{x['compactions']} | {x['main_starter']} ({pct(x['main_starter_share'])}) |" for x in a["costliest_sessions"]]
+    if a.get("costliest_files"):
+        L += ["", "## Files whose contents cost most", "", "| Project | File | Reads | Tokens/read | Cost | Share |",
+              "| --- | --- | --- | --- | --- | --- |"]
+        L += [f"| {x['project']} | {x['file']} | {num(x['reads'])} | {num(x['tokens_per_read'])} | ${x['cost_usd']:,.2f} | "
+              f"{(x['share_of_cost'] or 0) * 100:.1f}% |" for x in a["costliest_files"]]
     if a.get("compare"):
         L += ["", f"## Compared with {a['compare']['window']}", "", "| | Before | Now | Change |", "| --- | --- | --- | --- |"]
         for x in a["compare"]["rows"]:
@@ -1145,6 +1332,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--save", metavar="FILE", help="also write the headline figures (no project, session, tool or path names) "
                     "as a baseline for --compare; Claude Code deletes old transcripts")
     ap.add_argument("--sessions", type=int, default=0, metavar="N", help="list the N sessions that cost most")
+    ap.add_argument("--files", type=int, default=0, metavar="N", help="list the N files whose printed contents cost most")
     ap.add_argument("--output-cap", metavar="CHARS", help="comma-separated character limits for shell output to evaluate, "
                     "e.g. 10k,15k,20k")
     ap.add_argument("--workers", type=int, help="processes that read the logs (default: up to 4)")
@@ -1194,6 +1382,11 @@ def main(argv: list[str] | None = None) -> int:
         if caps:
             total["output_caps"] = output_caps(threads, caps)
         total["models"] = model_rows(threads)
+        total["loaded_items"] = loaded_items(threads)
+        total["quiet_scheduled_turns"] = quiet_turns(threads)
+        total["after_compaction"] = after_compaction(threads)
+        if ns.files:
+            total["costliest_files"] = file_rows(threads, ns.files)
         if ns.sessions > 0:
             total["costliest_sessions"] = session_rows(threads, ns.sessions)
         if ns.by:

@@ -19,6 +19,8 @@ outside the window are dropped, and a session that began earlier adds no startup
 - `--save FILE.json`: also write a baseline. It holds headline figures and model names only, never
   project, session, tool, skill or path names. `baselines/` keeps the ones worth comparing with.
 - `--sessions N`: the N sessions that cost most (`--redact` hashes their names).
+- `--files N`: the N files whose printed contents cost most, by project and file name (dropped by
+  `--redact`).
 - `--output-cap 10k,20k`: estimate a lower `bashOutputMaxChars`, in characters.
 - `--what-if 200k,260k,400k`: replay the sessions under other auto-compact windows.
 - `--idle-compact 100k,150k,200k`: estimate compacting idle sessions from each context size.
@@ -39,8 +41,8 @@ Each `*.jsonl` under the root is one thread: a main session, or a subagent under
 `<session>/subagents/`, which counts toward its parent's project. Claude Code writes one record
 per content block and repeats the request's `usage` on each, so requests are deduplicated by
 `requestId`. The auditor reads token counts, model, speed, timestamps, tool names, tool-input
-paths and result sizes. It never prints message text or file contents, and `--redact` also drops
-project names and paths. Its reports still describe private work: keep them local unless redacted.
+paths, file names in reading commands and result sizes. It never prints message text or file contents,
+and `--redact` also drops project names, file names and paths. Its reports still describe private work: keep them local unless redacted.
 
 ## Method
 
@@ -72,6 +74,16 @@ project names and paths. Its reports still describe private work: keep them loca
   first appear after the window's first session or last appear before its last one. **Denied but
   sent** compares the newest tool list any session logged (a resumed session logs a new one) with
   the deny rules.
+- **Loaded but never used:** connectors, built-in tools and skills in the lists every context starts
+  with, sized from the newest tool list, deferred tool names, connector instructions and skill
+  listing. Their price is a cache write at the start and after each compaction plus a read by every
+  other request. An item none of the five newest sessions loads is left out. `--redact` drops them,
+  since connector names can identify accounts.
+- **After a compaction:** size of the next request and the part of it written to the cache again.
+- **Quiet scheduled turns:** no edit tool, delegation or message, and no shell command that looks as if
+  it writes a file, commits or publishes. Unclear commands count as work, so the figure is a minimum.
+- **Files:** a `Read` result, or the output of a shell command that starts with a reading program,
+  shared equally between the file names in it. Files of the same name in one project add up.
 - **Copied sessions:** a session branched from another starts with a copy of its history. The shared
   requests, turns, results and compactions count once, for the session that has them in its middle.
   If both start with them, the shorter session counts as the copy.

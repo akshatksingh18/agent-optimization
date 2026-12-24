@@ -5,7 +5,7 @@ baseline first. The tool and its method are in `session-audit/README.md`; the fi
 aggregates only, with no project names or content.
 
 **Status:** Baseline measured; unused startup tools cut, startup watch on, idle-resume guard removed.
-Compact window trial runs to December 26, 2026 (260k ahead so far); idle compaction from 100k is next.
+Compact window trial runs to December 26, 2026 (260k ahead so far); trimming unused startup items is next.
 
 ## Data
 
@@ -194,7 +194,35 @@ separate windows and the weekly one once. A schedule in a large session is the c
 every wake-up reads the whole context: run it in a small session, or at an interval that matches how
 often there is something to do.
 
-## Next candidate: compact idle sessions from 100k
+## Repository structure against loaded items
+
+Since December 12 (11,200 requests, about $1,000), the auditor's newer lines compare the two places
+where structure could matter:
+
+| Where | Share of cost |
+| --- | --- |
+| Printed contents of all files, 11,800 different ones in 35,000 reads (273 tokens each on average) | 9.5% |
+| The costliest single file | 0.3% |
+| Connectors and tools loaded in current sessions but never called | about 4.5% |
+| 36 of 43 listed skills, never used (4,300 tokens) | 1.6% |
+| Context written to the cache again after compactions (75k of a median 116k tokens, 244 times) | 14% |
+| Scheduled turns that edited, committed, sent and delegated nothing (222 of 454) | 2% |
+
+**Don't split or rearrange files to save tokens.** Agents already read slices, and the cost is
+spread too thinly for any file or folder to matter. The `CLAUDE.md` chain is about 3,700 tokens, or
+1.4% of cost, and carries rules. Studies disagree on what such files do: [one](https://arxiv.org/abs/2602.11988)
+found they raise cost by over 20% without solving more tasks, [another](https://arxiv.org/abs/2601.20404)
+found faster runs at about the same tokens. Both support keeping them short.
+
+**Next change: stop loading what is never used**, up to about 6%, because each 1,000 tokens present in
+every context cost about 0.4% (they are written again after every compaction). Largest first: the
+reverse-engineering server (3,800 tokens, 1.8%; register it only in its own project), the skills (1.6%;
+`skillOverrides` can list one by name only or hide it, not yet confirmed for skills synced from
+claude.ai), `Monitor` (0.7%), the document connector (0.6%), `ReportFindings` (0.4%), and the Chrome
+and music connectors (0.3% each). These are user settings, so apply them after the window trial, with
+a baseline saved first, and keep any the user wants on hand.
+
+## Later candidate: compact idle sessions from 100k
 
 Claude Code compacts an idle session just before its cache expires, from 200k tokens by default.
 `--idle-compact` estimates that starting at 100k (the lowest allowed) saves 1–2% more of the cost

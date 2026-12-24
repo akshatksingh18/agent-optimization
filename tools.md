@@ -56,6 +56,7 @@ agent runtime, or generated documentation tree.
 | Always-on autonomous agent | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | **Separate future project** | Do not fold it into the normal coding workflow. Consider it only when an actual always-on automation has a defined owner, security boundary, budget, and hosting plan. |
 | Usage reporting | [ccusage](https://github.com/ryoppippi/ccusage), [tokenol](https://pypi.org/project/tokenol/), [tokstat](https://pypi.org/project/tokstat/) | **Not needed** | Tokens and cost per day, session, project, tool or skill, some with a dashboard or usage-limit forecast. `session-audit/` reports the same locally with no dependency, plus checks not found in them: cost by what started each turn, window replays and settings that stopped applying. |
 | Shell-output filter | rtk | **Not worth a trial now** | Filters command output before it reaches the agent. Bash output carried in context is 10% of measured cost, but 77% of it is file content read with `cat`, `sed` and `grep`; the command output a filter compresses (`git`, `gh`, `ls`, package managers) is 11% of it, about 1% of cost (`session-audit.md`). A [July 2026 study](https://arxiv.org/abs/2607.12161) of three token-reduction approaches found strong compression raised Claude Code's billed cost 7% and light compression saved little. Revisit if builds or test runs start printing long logs. |
+| Startup and background trimmer | [claude-lean](https://github.com/JacobTheJacobs/claude-lean) | **Reference only; use the native settings** | Turns off prompt suggestions, titles and recaps, shortens skill descriptions and hides a tool; reports about 20% lower cost on 33 benchmark tasks with a small context. The same settings exist in Claude Code (`skillOverrides`, `skillListingMaxDescChars`, `promptSuggestionEnabled`, `awaySummaryEnabled`), and it also sends web searches to another provider by default. `session-audit.md` lists what is worth trimming here. |
 | Discovery list | [awesome-claude-code](https://github.com/hesreallyhim/awesome-claude-code) | **Reference only** | Use to discover candidates after a need is defined; inclusion is not evidence that a tool should be installed. |
 | Instruction scaffold | [senior-engineering-partner](https://github.com/NeoLabHQ/context-engineering-kit) | **Reference only** | Extract an individual durable rule only if it fills a demonstrated gap. Do not import a second broad instruction system that competes with the workspace `CLAUDE.md` files. |
 
@@ -92,7 +93,9 @@ Do not optimize routing before there is usage data. If API spend or provider ava
 becomes a problem, first compare a short manual trial through OpenRouter with the normal Claude
 Code/Codex result. Every generated change still requires diff review and appropriate tests,
 regardless of model. Delegating reads to a cheaper Claude model is a separate question, measured in
-`router/` (no saving on narrow tasks).
+`router/` (no saving on narrow tasks). Plugins such as
+[model-routing](https://github.com/AqueGen/model-routing) only make existing subagent work cheaper;
+subagents are under 1% of cost here, so they have nothing to route.
 
 Free Claude Code is a possible alternative gateway, not an additional layer to adopt alongside
 another router. Downloading its source is not adoption or installation. Its README documents
@@ -143,6 +146,7 @@ There is no installation backlog. The next move depends on the first real bottle
   shell-by-program line → trial a shell-output filter such as rtk. The baseline (`session-audit.md`)
   found no repeated-read waste, so automatic or structural memory stays out.
 - Broad multi-file reading cost → resume `router/` with its broad-task benchmark (`router/todo.md`).
+- Startup items never used (`session-audit.md`) → trim them with native settings after the window trial.
 - Meaningful multi-provider cost or availability problem → trial OpenRouter manually before adding
   routing infrastructure.
 
