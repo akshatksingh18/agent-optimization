@@ -234,6 +234,25 @@ since December 12, counting the summaries of sessions nobody returned to. It nev
 unlike the removed guard. The setting is `env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: "100000"` in the
 user settings. Decide after the window trial ends, so that the two changes do not mix.
 
+## Later candidate: start each loop round in a fresh session
+
+Four long sessions with recurring prompts account for about 30% of the cost since December 12. A round
+there starts on 145,000–158,000 tokens of old conversation, against about 60,000 for a new session.
+Replaying their rounds as new sessions that read a hand-over file gives these estimates, not measurements:
+
+| Tokens each round must read again | Start already cached | Effect on the cost of the loops |
+|---|---|---|
+| 20,000 | Yes | 14–36% less, about 5% of all cost |
+| 40,000 | Yes | From 17% less to 15% more, about even overall |
+| None | No | From 20% less to 33% more |
+
+The start is usually cached if the schedule repeats within the hour: 110 Sonnet sessions started 5–60
+minutes after the previous one had 97% of it cached; after longer gaps it was 35%. Rounds of one or two
+requests are cheaper in the old session, so this suits rounds that do real work, on a schedule of an
+hour or less, with a short hand-over file. A small published test agrees that neither extreme is best:
+[new sessions for every task cost 33.5% more](https://hackernoon.com/an-experimental-comparison-of-six-ai-agent-session-reset-policies)
+than for every third task. Try it on one loop after the window trial; it overlaps with idle compaction.
+
 ## Re-measure
 
 After a change has been in use for a few weeks, run `python session-audit/audit.py --since <date>
