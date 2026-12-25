@@ -123,6 +123,12 @@ class RunTests(Base):
         log = json.loads((self.tmp / "out" / "A-t1-r1" / "log.json").read_text(encoding="utf-8"))
         self.assertEqual((log["status"], len(log["invocations"])), ("failed", 2))
 
+    def test_every_limit_message_is_recognized(self):
+        for text in ("You've hit your session limit", "You've hit your weekly limit", "You've hit your 5-hour limit · resets 7pm",
+                     "You've hit your Opus weekly limit", "API Error: rate limit"):
+            self.assertTrue(trial.USAGE_LIMIT_RE.search(text), text)
+        self.assertFalse(trial.USAGE_LIMIT_RE.search("All tests pass; the snippet limit is 40 lines."))
+
     def test_usage_limit_aborts_and_rerun(self):
         spec = self.spec(reps=1)
         os.environ["FAKE_MODE"] = "limit"

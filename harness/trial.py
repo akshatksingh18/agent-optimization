@@ -20,7 +20,7 @@ import time
 import uuid
 from pathlib import Path
 
-USAGE_LIMIT_RE = re.compile(r"hit your (session|usage|weekly) limit|rate limit|usage limit", re.I)
+USAGE_LIMIT_RE = re.compile(r"hit your [\w-]+(?: \w+)? limit|rate limit|usage limit", re.I)
 DEFAULT_NUDGE = "Approved. Continue to completion without further questions."
 
 
