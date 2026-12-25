@@ -1,7 +1,10 @@
 # Ponytail trial
 
 **State: finished.** Both prompts pass; the short rule (arm C) does as well as Ponytail with a tenth of
-the text, so it is the one to adopt. Not in use yet: adding it waits for Akshat's yes.
+the text, so it is the one adopted: in use since December 24, 2026 as "Smallest complete change" in
+`personal-project/CLAUDE.md`, for every project there. To undo, delete that section.
+
+Watch for: missing tests or edge cases in delivered work. Its effect on real cost is not measured yet.
 
 ## Question
 

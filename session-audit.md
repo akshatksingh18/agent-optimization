@@ -171,8 +171,9 @@ Keep 350k if:
 3. cost per tool call is no higher than before at the same effort ($0.087 high, $0.064 medium);
 4. no session visibly got worse with the longer context.
 
-Otherwise remove the entry. The startup trim, applied the same day, also lowers cost per tool call a
-little, so criterion 2 decides and criterion 3 only guards against a rise.
+Otherwise remove the entry. The startup trim and the short-code rule (`ponytail-trial.md`), applied the
+same day, also lower cost per tool call a little, so criterion 2 decides and criterion 3 only guards
+against a rise.
 
 ## Opus 5.6 works in bigger steps
 

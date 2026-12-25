@@ -6,7 +6,7 @@ cheaper model. Git `origin` is <https://github.com/akshatksingh18/agent-optimiza
 Akshat's GitHub billing blocks private-repo Actions; make it private again once that is fixed.
 
 **Status:** Research; no optional tool adopted, router parked. Startup trimmed and watched; 350k compact
-trial running on Opus 5.6 (`session-audit.md`); a tested short-code rule awaits a yes (`ponytail-trial.md`).
+trial running on Opus 5.6 (`session-audit.md`); short-code rule in use (`ponytail-trial.md`).
 
 ## Files
 
