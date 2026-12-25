@@ -212,6 +212,12 @@ separate windows and the weekly one once. A schedule in a large session is the c
 every wake-up reads the whole context: run it in a small session, or at an interval that matches how
 often there is something to do.
 
+On December 24 and early 25, once several sessions worked together, messages from other sessions grew to
+20% of cost (111 turns, $0.83 each). Most asked for real work, but 46 of them led to no edit, command
+with an effect, reply or delegation and cost 2.4%. The workspace's `working-preferences.md` therefore
+asks sessions to message each other only when the other must act or decide. The auditor's
+"By what started the turn" line shows whether the share falls.
+
 ## Repository structure against loaded items
 
 Since December 12 (11,200 requests, about $1,000), the auditor's newer lines compare the two places
