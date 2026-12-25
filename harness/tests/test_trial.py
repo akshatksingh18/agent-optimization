@@ -246,6 +246,19 @@ class WorkspaceTests(Base):
         prompts = [c[c.index("-p") + 1] for c in self.invocations()]
         self.assertEqual(prompts, ["Q? Cite.", "Q? Cite. Delegate."])
 
+    def test_append_reaches_only_its_arm(self):
+        fx = self.make_fixture()
+        arms = {"plain": {}, "told": {"append": {"app.py": "y = 2\n"}}}
+        os.environ["FAKE_MODE"] = "never"
+        rc, _, err = self.run_cli("run", str(self.spec(reps=1, done="any", workspace={"copy": str(fx)}, arms=arms)))
+        self.assertEqual(rc, 0, err)
+        text = {a: next((self.tmp / "out").glob(a + "-*")) / "repo" / "app.py" for a in arms}
+        self.assertEqual({a: p.read_text(encoding="utf-8") for a, p in text.items()}, {"plain": "x = 1\n", "told": "x = 1\ny = 2\n"})
+        self.assertEqual((fx / "app.py").read_text(encoding="utf-8"), "x = 1\n")  # source untouched
+        for workspace, path in (({"copy": str(fx)}, "../seed.txt"), ({"cwd": str(fx)}, "app.py")):
+            spec = self.spec(reps=1, workspace=workspace, out_dir=str(self.tmp / "out2"), arms={"A": {"append": {path: "z"}}})
+            self.assertEqual(self.run_cli("run", str(spec))[0], 2)
+
     def test_template_field_missing(self):
         tasks = self.tmp / "tasks.json"
         tasks.write_text(json.dumps({"tasks": [{"id": "T1", "question": "Q?"}]}), encoding="utf-8")

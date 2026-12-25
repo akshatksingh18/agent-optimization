@@ -32,6 +32,11 @@
         "--append-system-prompt-file",
         "$PONYTAIL_PROMPT"
       ]
+    },
+    "C": {
+      "append": {
+        "CLAUDE.md": "\n## Smallest complete change\n\nSolve the whole task with the least new code: reuse what the codebase, the standard library or an\ninstalled dependency already has, and add no option, abstraction or \"for later\" code nobody asked for.\nAlways finish the callers, tests and docs the change affects, keep validation, error handling and\nsecurity, and give new non-trivial logic one small test.\n"
+      }
     }
   },
   "workspace": {

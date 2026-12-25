@@ -26,7 +26,7 @@ python harness/trial.py summary SPEC [--markdown]
 | Key | Meaning |
 | --- | --- |
 | `name`, `out_dir` | Trial name; output folder, which must be outside this repository |
-| `arms` | `{"A": {"args", "env", "prompt_suffix", "exclude"}}`: per-arm CLI arguments, environment, text appended to the first prompt, and workspace paths deleted before the run |
+| `arms` | `{"A": {"args", "env", "prompt_suffix", "exclude", "append"}}`: per-arm CLI arguments, environment, text appended to the first prompt, workspace paths deleted before the run, and `{"CLAUDE.md": "text"}` added to the end of workspace files |
 | `prompt` or `tasks` | One prompt, or `[{"id": "q1", "prompt": "..."}]` (ids name the run folders) |
 | `tasks_file`, `prompt_template` | Or read tasks from a benchmark file (`{"tasks": [{"id": ...}], ...}`); the template fills `{field}` from the task, then the file's shared fields (default `{question}`) |
 | `reps` | Repetitions per arm and task (default 1) |

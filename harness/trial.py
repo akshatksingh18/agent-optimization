@@ -121,10 +121,10 @@ def git(repo: Path, *args: str) -> str:
 def prepare_workspace(spec: dict, run_dir: Path, arm: dict | None = None) -> tuple[Path, str | None]:
     """Return (working directory, starting commit or None)."""
     ws = spec.get("workspace", {})
-    exclude = (arm or {}).get("exclude", [])
+    exclude, append = (arm or {}).get("exclude", []), (arm or {}).get("append", {})
     if "cwd" in ws:
-        if exclude:
-            raise SpecError("'exclude' needs a fresh workspace ('copy', 'template_repo' or 'scaffold'), not 'cwd'")
+        if exclude or append:
+            raise SpecError("'exclude' and 'append' need a fresh workspace ('copy', 'template_repo' or 'scaffold'), not 'cwd'")
         cwd = Path(expand(ws["cwd"], spec))
         if not cwd.is_dir():
             raise SpecError(f"workspace cwd does not exist: {cwd}")
@@ -142,6 +142,7 @@ def prepare_workspace(spec: dict, run_dir: Path, arm: dict | None = None) -> tup
             raise SpecError(f"workspace copy source does not exist: {src}")
         shutil.copytree(src, repo)
         remove_paths(repo, exclude)
+        append_text(repo, append)
         return repo, None
     if "template_repo" in ws:
         subprocess.run(["git", "clone", "-q", expand(ws["template_repo"], spec), str(repo)], check=True)
@@ -167,10 +168,11 @@ def prepare_workspace(spec: dict, run_dir: Path, arm: dict | None = None) -> tup
     if "scaffold" in ws:
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "Trial scaffold")
-    if exclude:
+    if exclude or append:
         remove_paths(repo, exclude)
+        append_text(repo, append)
         git(repo, "add", "-A")
-        git(repo, "commit", "-q", "-m", "Remove files excluded for this arm")
+        git(repo, "commit", "-q", "-m", "Change files for this arm")
     return repo, git(repo, "rev-parse", "HEAD")
 
 
@@ -183,6 +185,14 @@ def remove_paths(repo: Path, rel_paths: list[str]) -> None:
             remove_tree(target)
         elif target.exists():
             target.unlink()
+
+
+def append_text(repo: Path, texts: dict[str, str]) -> None:
+    for rel, text in texts.items():
+        if not is_inside(repo / rel, repo):
+            raise SpecError(f"append path escapes the workspace: {rel}")
+        with (repo / rel).open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
 
 
 # ---------------------------------------------------------------- one session
