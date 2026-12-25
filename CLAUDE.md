@@ -5,8 +5,8 @@ on Windows 11: which optional tools are worth adopting, and experiments such as 
 cheaper model. Git `origin` is <https://github.com/akshatksingh18/agent-optimization>, public while
 Akshat's GitHub billing blocks private-repo Actions; make it private again once that is fixed.
 
-**Status:** Research; no optional tool adopted (trials found no gain, router parked). Cost baseline
-measured, startup trimmed, startup watch on; 350k compact trial on Opus 5.6 (`session-audit.md`).
+**Status:** Research; no optional tool adopted, router parked. Startup trimmed and watched; 350k compact
+trial running on Opus 5.6 (`session-audit.md`); a tested short-code rule awaits a yes (`ponytail-trial.md`).
 
 ## Files
 
@@ -16,8 +16,8 @@ measured, startup trimmed, startup watch on; 350k compact trial on Opus 5.6 (`se
   decision; `code-nav-trial/` holds its frozen questions, answer keys and harness spec.
 - `superpowers-trial.md` — finished Superpowers trial: task, arms, success measure and results;
   `superpowers-trial/` holds the task spec, hidden acceptance tests and harness spec.
-- `ponytail-trial.md` — running trial of a "write the least code" prompt; `ponytail-trial/` holds the
-  ticket, hidden tests and two harness specs.
+- `ponytail-trial.md` — finished trial of a "write the least code" prompt and a five-line rule in its
+  place; `ponytail-trial/` holds the ticket, hidden tests and two harness specs.
 - `harness/` — reusable headless A/B trial runner, answer grader and tests; each trial keeps its
   `spec.json` beside its tasks. Read `harness/README.md` before running or planning a trial.
 - `session-audit.md` — measured baseline of where Claude Code's context cost goes and what to

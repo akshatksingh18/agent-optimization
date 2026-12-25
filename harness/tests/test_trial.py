@@ -377,6 +377,18 @@ class ShippedTrialSpecs(Base):
         self.assertTrue((spec["_out"] / "no-helper-T01-r1" / "answer.md").exists())
         self.assertFalse((spec["_out"] / "no-helper-T01-r1" / "repo" / ".claude" / "agents" / "Explore.md").exists())
 
+    def test_ponytail_specs_plan_three_arms_with_the_same_rule(self):
+        os.environ.update(LOCALAPPDATA=str(self.tmp / "local"), TRIAL_SOURCE_REPO=str(self.tmp), PONYTAIL_PROMPT="p.md")
+        rules = set()
+        for name in ("build", "change"):
+            path = AGENT_OPT / "ponytail-trial" / f"spec-{name}.json"
+            rc, out, err = self.run_cli("run", str(path), "--dry-run")
+            self.assertEqual(rc, 0, err)
+            self.assertEqual([l.split()[0] for l in out.splitlines()[:3]], ["A", "P", "C"])
+            self.assertEqual(len(out.splitlines()), 12)
+            rules.add(trial.load_spec(path)["arms"]["C"]["append"]["CLAUDE.md"])
+        self.assertEqual(len(rules), 1)
+
     def test_code_nav_spec_plans_baseline(self):
         os.environ["LOCALAPPDATA"] = str(self.tmp / "local")
         os.environ["CODE_NAV_REPO"] = str(self.tmp)

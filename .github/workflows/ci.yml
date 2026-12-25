@@ -2,9 +2,9 @@ name: ci
 
 on:
   push:
-    paths: ["harness/**", "session-audit/**", "**/spec.json", "**/tasks.json", ".github/workflows/ci.yml"]
+    paths: ["harness/**", "session-audit/**", "**/spec*.json", "**/tasks.json", ".github/workflows/ci.yml"]
   pull_request:
-    paths: ["harness/**", "session-audit/**", "**/spec.json", "**/tasks.json", ".github/workflows/ci.yml"]
+    paths: ["harness/**", "session-audit/**", "**/spec*.json", "**/tasks.json", ".github/workflows/ci.yml"]
   workflow_dispatch:
 
 permissions:
