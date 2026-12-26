@@ -218,6 +218,11 @@ with an effect, reply or delegation and cost 2.4%. The workspace's `working-pref
 asks sessions to message each other only when the other must act or decide. The auditor's
 "By what started the turn" line shows whether the share falls.
 
+The weekly limit that reset on December 25 ran out ten hours early, after at least $896 at API prices
+(some older transcripts are missing). Scheduled loops were 30% of that week and 62% of its last day.
+In the desktop app a session can read the percent used and the reset time of both limits with the
+`get_usage` tool, so a loop can check first and do a minimal round when usage runs ahead of the week.
+
 ## Repository structure against loaded items
 
 Since December 12 (11,200 requests, about $1,000), the auditor's newer lines compare the two places
