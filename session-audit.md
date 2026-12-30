@@ -223,6 +223,16 @@ The weekly limit that reset on December 25 ran out ten hours early, after at lea
 In the desktop app a session can read the percent used and the reset time of both limits with the
 `get_usage` tool, so a loop can check first and do a minimal round when usage runs ahead of the week.
 
+Checking is not free. From December 26 to 30 one loop made 208 rounds, every 30 minutes, that only ran that
+check in a conversation of about 168,000 tokens: about $18, 5% of the week's cost. Waiting in one go is cheaper
+when the wait is long. A check round reads the cached context twice, and a round after more than an hour
+writes it again once, which costs as much as 20 check rounds at Opus 5.6 prices, whatever the context size.
+So a loop that is ahead of pace should:
+
+- keep its schedule if use will be level with the week within 20 rounds (10 hours at 30 minutes);
+- otherwise replace the schedule with a single round at that time, 1.68 hours after the reset for each percent
+  used, which checks again and restores the schedule.
+
 ## Repository structure against loaded items
 
 Since December 12 (11,200 requests, about $1,000), the auditor's newer lines compare the two places
