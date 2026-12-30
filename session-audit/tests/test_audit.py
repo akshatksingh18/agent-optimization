@@ -275,6 +275,8 @@ class ContextTests(Base):
         cases = {"cd /x && cat a.txt": "cat", "FOO=1 python -I s.py": "python", "C:/P/Python314/python.exe x": "python",
                  "git -C repo status": "git status", "git -C": "git", "git status --short": "git status", "gh run view 5": "gh run",
                  "for f in *; do wc -l $f; done": "wc", "set -e; sed -n 1,5p f": "sed", "": "?",
+                 'cd "/x"; T="$(cygpath -m "$TEMP")"; sed -n 1p f': "sed", 'T="$(cygpath -m "$TEMP")/a b.txt"\ncat "$T"': "cat",
+                 "MSG='a b' git commit -m x": "git commit", "X=$(ls) grep y f": "grep",
                  "& \"C:\\Tools\\rg.exe\" foo": "rg"}
         for command, program in cases.items():
             self.assertEqual(audit.shell_program(command), program, command)

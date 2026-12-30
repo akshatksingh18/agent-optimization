@@ -83,12 +83,14 @@ SHELL_SETUP = {"cd", "set", "export", "source", ".", "pushd", "popd", "set-locat
                "for", "while", "until", "if", "case", "done", "fi", "esac", "}"}
 SHELL_PREFIX = {"do", "then", "else", "{", "(", "!", "&", "time", "exec"}  # dropped before the program name
 TOOL_CHARS_PER_TOKEN = 2.9  # measured on Claude Code's tool definitions
+# An assignment whose value holds spaces, e.g. T="$(cygpath -m "$TEMP")" or MSG='a b'.
+SHELL_ASSIGNMENT = re.compile(
+    r"""(^|[\s;&|])[A-Za-z_]\w*=(?:"(?:\$\([^()]*\)|[^"$]|\$(?!\([^()]*\)))*"|'[^']*'|\$\([^()]*\)|[^\s;&|"'])+""")
 SUBCOMMAND_PROGRAMS = {"git", "gh", "npm", "npx", "cargo", "dotnet", "docker", "claude"}
 # Who or what started a turn, from the transcript's `turnOrigin` (older records: `origin.kind`).
 TURN_STARTERS = {"human": "you", "scheduled": "schedule or loop", "task_notification": "background task finished",
                  "task-notification": "background task finished", "peer": "another session",
                  "host_synthetic": "the app", "system": "the app", "sdk": "script"}
-SHELL_TOOLS = {"Bash", "PowerShell"}
 CAP_PREVIEW_CHARS = 2_000  # what Claude still gets of a shell output over `bashOutputMaxChars`
 REREAD_OUTPUT_TOKENS = 150  # a short tool call to read the saved output
 WINDOW_TOLERANCE = 0.1  # share of the window by which compaction may miss its expected size
@@ -307,7 +309,7 @@ def shell_program(command: str) -> str:
     """Name of the first real program a shell command runs (git and gh with their subcommand).
 
     Only the program name is kept, never its arguments."""
-    for segment in re.split(r"&&|\|\||;|\n", command):
+    for segment in re.split(r"&&|\|\||;|\n", SHELL_ASSIGNMENT.sub(r"\1", command)):
         words = [w for w in segment.strip().split() if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w)]
         while words and words[0].lower() in SHELL_PREFIX:
             words.pop(0)
