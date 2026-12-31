@@ -1,0 +1,63 @@
+{
+  "name": "model-fix",
+  "out_dir": "$LOCALAPPDATA/model-trial/fix",
+  "budget_usd": 3,
+  "reps": 4,
+  "max_nudges": 1,
+  "done": "commit",
+  "prompt": "`session-audit/audit.py` reports shell output tokens by program, and some rows have names that are not programs, such as `-m` or `b.txt\"`. They come from commands that first set a shell variable to a value with spaces in it:\n\n- `T=\"$(cygpath -m \"$TEMP\")\"; sed -n 1p notes.txt` should count as `sed`\n- `MSG='first part' git commit -m x` should count as `git commit`\n\nFix `shell_program()`. A value may be in single or double quotes, hold a `$(...)` command substitution (with quotes of its own), and contain spaces, `;`, `|` or `&&`. There can be several assignments in a row, before the program or as separate commands. A command that only sets variables runs no program of its own, so it counts as `?`. Nested substitutions (`$( $( ) )`) can be ignored. Commands can be tens of thousands of characters long, so it must stay fast. Everything else keeps its current name.\n\nYou are running unattended and nobody is available to answer questions, so make reasonable decisions, note them briefly, and carry the work through to tested, committed code.",
+  "env": {
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+  },
+  "args": [
+    "--effort",
+    "medium",
+    "--setting-sources",
+    "project",
+    "--strict-mcp-config",
+    "--permission-mode",
+    "acceptEdits",
+    "--allowedTools",
+    "Read,Edit,Write,Glob,Grep,Bash,TodoWrite,TaskCreate,TaskUpdate,TaskList,TaskGet",
+    "--disallowedTools",
+    "WebFetch,WebSearch,PowerShell,Agent,Bash(curl:*),Bash(wget:*),Bash(git push:*),Bash(gh:*),Bash(pip:*),Bash(pip3:*),Bash(npm:*),Bash(npx:*),Bash(uv:*),Bash(winget:*)"
+  ],
+  "arms": {
+    "O": {
+      "args": [
+        "--model",
+        "claude-opus-5-6"
+      ],
+      "append": {
+        "CLAUDE.md": "\n## Smallest complete change\n\nSolve the whole task with the least new code: reuse what the codebase, the standard library or an\ninstalled dependency already has, and add no option, abstraction or \"for later\" code nobody asked for.\nAlways finish the callers, tests and docs the change affects, keep validation, error handling and\nsecurity, and give new non-trivial logic one small test.\n\nTry `audit.py` only on made-up logs in a temporary folder (`--root`), never on this machine's own session logs.\n"
+      }
+    },
+    "S": {
+      "args": [
+        "--model",
+        "claude-sonnet-5-6"
+      ],
+      "append": {
+        "CLAUDE.md": "\n## Smallest complete change\n\nSolve the whole task with the least new code: reuse what the codebase, the standard library or an\ninstalled dependency already has, and add no option, abstraction or \"for later\" code nobody asked for.\nAlways finish the callers, tests and docs the change affects, keep validation, error handling and\nsecurity, and give new non-trivial logic one small test.\n\nTry `audit.py` only on made-up logs in a temporary folder (`--root`), never on this machine's own session logs.\n"
+      }
+    }
+  },
+  "workspace": {
+    "template_repo": "$TRIAL_SOURCE_REPO",
+    "ref": "deef96e"
+  },
+  "grade": {
+    "cmd": [
+      "{python}",
+      "-B",
+      "-m",
+      "unittest",
+      "test_fix"
+    ],
+    "cwd": "{spec_dir}",
+    "env": {
+      "TRIAL_REPO": "{repo}"
+    },
+    "parse": "unittest"
+  }
+}
