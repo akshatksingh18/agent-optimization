@@ -83,9 +83,17 @@ SHELL_SETUP = {"cd", "set", "export", "source", ".", "pushd", "popd", "set-locat
                "for", "while", "until", "if", "case", "done", "fi", "esac", "}"}
 SHELL_PREFIX = {"do", "then", "else", "{", "(", "!", "&", "time", "exec"}  # dropped before the program name
 TOOL_CHARS_PER_TOKEN = 2.9  # measured on Claude Code's tool definitions
-# An assignment whose value holds spaces, e.g. T="$(cygpath -m "$TEMP")" or MSG='a b'.
-SHELL_ASSIGNMENT = re.compile(
-    r"""(^|[\s;&|])[A-Za-z_]\w*=(?:"(?:\$\([^()]*\)|[^"$]|\$(?!\([^()]*\)))*"|'[^']*'|\$\([^()]*\)|[^\s;&|"'])+""")
+# A shell word's quoted parts and `$(...)`. Each alternative starts differently, so matching cannot blow up.
+_SINGLE = r"'[^']*'"
+_PLAIN_DOUBLE = r'"(?:[^"\\]|\\.)*"'
+_PARENS = rf"""\((?:[^()'"\\]|\\.|{_SINGLE}|{_PLAIN_DOUBLE})*\)"""
+_SUBSTITUTION = rf"""\$\((?:[^()'"\\]|\\.|{_SINGLE}|{_PLAIN_DOUBLE}|{_PARENS})*\)"""
+_DOUBLE = rf'"(?:[^"\\$]|\\.|\$(?!\()|{_SUBSTITUTION})*"'
+_VALUE = rf"""(?:[^\s;|&<>()'"\\$]|\\.|\$(?!\()|{_SINGLE}|{_DOUBLE}|{_SUBSTITUTION})*"""
+# Variable assignments where a command starts (group 1: any words before them, which are kept).
+ASSIGNMENTS = re.compile(
+    r"(?:(?<![^;\n])(?<!\\;)|(?<=&&)|(?<=\|\|))([ \t]*(?:(?:do|then|else|if|while|until|export|time|exec|[{(!&])[ \t]+)*)"
+    rf"(?:[A-Za-z_]\w*={_VALUE}(?=[\s;|&<>)]|\Z)(?:[ \t]|\\\r?\n)*)+(?:(?<=[ \t])#[^\n]*)?", re.S)
 SUBCOMMAND_PROGRAMS = {"git", "gh", "npm", "npx", "cargo", "dotnet", "docker", "claude"}
 # Who or what started a turn, from the transcript's `turnOrigin` (older records: `origin.kind`).
 TURN_STARTERS = {"human": "you", "scheduled": "schedule or loop", "task_notification": "background task finished",
@@ -309,7 +317,7 @@ def shell_program(command: str) -> str:
     """Name of the first real program a shell command runs (git and gh with their subcommand).
 
     Only the program name is kept, never its arguments."""
-    for segment in re.split(r"&&|\|\||;|\n", SHELL_ASSIGNMENT.sub(r"\1", command)):
+    for segment in re.split(r"&&|\|\||;|\n", ASSIGNMENTS.sub(r"\1", command)):
         words = [w for w in segment.strip().split() if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w)]
         while words and words[0].lower() in SHELL_PREFIX:
             words.pop(0)

@@ -277,6 +277,8 @@ class ContextTests(Base):
                  "for f in *; do wc -l $f; done": "wc", "set -e; sed -n 1,5p f": "sed", "": "?",
                  'cd "/x"; T="$(cygpath -m "$TEMP")"; sed -n 1p f': "sed", 'T="$(cygpath -m "$TEMP")/a b.txt"\ncat "$T"': "cat",
                  "MSG='a b' git commit -m x": "git commit", "X=$(ls) grep y f": "grep",
+                 'A="say \\"hi there\\"" cat f': "cat", 'R=$(gh run list -q ".[0] | (.id)"); gh run view "$R"': "gh run",
+                 "A='x; y'": "?", 'A="' + "$(" * 20_000: "?",
                  "& \"C:\\Tools\\rg.exe\" foo": "rg"}
         for command, program in cases.items():
             self.assertEqual(audit.shell_program(command), program, command)

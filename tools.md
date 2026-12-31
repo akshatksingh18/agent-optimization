@@ -102,6 +102,13 @@ regardless of model. Delegating reads to a cheaper Claude model is a separate qu
 `router/` (no saving on narrow tasks). Plugins such as
 [model-routing](https://github.com/AqueGen/model-routing) only make existing subagent work cheaper;
 subagents are under 1% of cost here, so they have nothing to route.
+Choosing the model per session is different: for coding with a clear ticket, Sonnet 5.6 did as well as
+Opus 5.6 for 62% less in our own trial (`model-trial.md`), prompted by
+[claude-model-router](https://github.com/Manuele-T/claude-model-router). Its skill, Haiku helpers for documentation
+checks over 5,000 lines, is not needed here. [claude-auto-handoff](https://github.com/alexknowshtml/claude-auto-handoff)
+(a new session from a written brief instead of compaction) is not adopted: it needs a mod that can refuse tool calls and
+serves the briefs over the network. [claude-code-usage-analysis](https://github.com/inevolin/claude-code-usage-analysis)
+confirms the cost of idle rebuilds measured in `session-audit.md` and adds nothing to it.
 
 Free Claude Code is a possible alternative gateway, not an additional layer to adopt alongside
 another router. Downloading its source is not adoption or installation. Its README documents
