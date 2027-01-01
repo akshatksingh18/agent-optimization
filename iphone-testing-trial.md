@@ -24,7 +24,7 @@ as `iphone` (user scope).
   to say Ready (about 8 seconds, first image download included), and stop it afterwards. It opens no network port.
 - The phone needs Trust and Developer Mode. The first connection downloads Apple's signed developer image from a
   public GitHub mirror (`doronz88/DeveloperDiskImage`).
-- Quit IPA Installer, Impactor and Sideloadly's daemon during a test (one tool per phone), then start them again.
+- Quit IPA Installer and Impactor during a test (one tool per phone), then start them again. Keep Sideloadly closed for good: IPA Installer replaces it.
 
 ## Phones and turns
 
