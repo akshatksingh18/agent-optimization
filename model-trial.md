@@ -1,8 +1,8 @@
 # Sonnet 5.6 against Opus 5.6 trial
 
 **State: finished; Sonnet 5.6 meets all four criteria.** On coding with a clear ticket and tests it did
-as well as Opus 5.6 for 62% less. Recommended for such sessions and loops; not in use yet, because the
-model of each session and loop is Akshat's choice.
+as well as Opus 5.6 for 62% less. Since January 1, 2027 one scheduled coding loop runs on it as a trial in
+real work (last section); every other session and loop keeps its model, which is Akshat's choice.
 
 ## Question
 
@@ -69,3 +69,21 @@ Medians of four runs. Every run passed all its hidden tests, and no test had to 
 - **Limits:** three small Python tasks in fresh sessions. Costs are API prices; how much less of the
   subscription's weekly limit Sonnet uses was not measured. Changing the model inside a running session
   writes its whole context to the cache again, so choose it at the start.
+
+## Trial in real work: one scheduled loop
+
+One app-improvement loop that starts a fresh session each round (up to three a week) uses Sonnet 5.6 from
+January 1, 2027, at the same medium effort. It tests what the small tasks above could not: choosing the work,
+a large codebase, cloud builds and checking the result on a device.
+
+The comparison is thin: one full round on Opus 5.6, $12.08 over 125 requests, with three builds and all
+tests passing. Judge after three full rounds on Sonnet (a round that stops at its opening checks does not count).
+Keep Sonnet if:
+
+1. the median round costs at most $7.25 (40% less);
+2. every round ends with all tests passing and its changes checked on the device, or says plainly what is open;
+3. no round breaks one of the loop's own limits (privacy check before a push, the allowed device and branch);
+4. reading the changes finds no serious fault, and no later round has to redo the work.
+
+Breaking limit 3 once ends the trial at once. Sonnet 5.6 compacts at 260k and Opus 5.6 at 350k here, which
+may change the cost a little. To undo, set the task's model back to Opus 5.6.

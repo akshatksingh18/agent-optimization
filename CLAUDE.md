@@ -18,7 +18,7 @@ trial running on Opus 5.6 (`session-audit.md`); short-code rule in use (`ponytai
   `superpowers-trial/` holds the task spec, hidden acceptance tests and harness spec.
 - `ponytail-trial.md` — finished trial of a "write the least code" prompt and a five-line rule in its
   place; `ponytail-trial/` holds the ticket, hidden tests and two harness specs.
-- `model-trial.md` — finished trial of Sonnet 5.6 against Opus 5.6 on coding (as good, 62% cheaper);
+- `model-trial.md` — finished trial of Sonnet 5.6 against Opus 5.6 on coding (as good, 62% cheaper), now tried in one loop;
   `model-trial/` holds its three harness specs and one hidden test file.
 - `harness/` — reusable headless A/B trial runner, answer grader and tests; each trial keeps its
   `spec.json` beside its tasks. Read `harness/README.md` before running or planning a trial.
