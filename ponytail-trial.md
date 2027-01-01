@@ -4,7 +4,11 @@
 the text, so it is the one adopted: in use since December 24, 2026 as "Smallest complete change" in
 `personal-project/CLAUDE.md`, for every project there. To undo, delete that section.
 
-Watch for: missing tests or edge cases in delivered work. Its effect on real cost is not measured yet.
+First check on delivered work (December 24 to January 1, 106 code commits): no sign of skipped tests. New
+test cases per 1,000 added lines held in two of the three busiest projects (14.3 to 17.0 and 8.2 to 7.3).
+They fell in the third (11.8 to 3.2), where the largest commits without tests were a screen redesign.
+Commits did not get shorter (242 to 291 added lines), so no saving shows in real work; the work differs
+too much between the periods to measure one. Keep watching for missing tests or edge cases.
 
 ## Question
 

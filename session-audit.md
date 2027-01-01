@@ -175,6 +175,10 @@ Otherwise remove the entry. The startup trim and the short-code rule (`ponytail-
 same day, also lower cost per tool call a little, so criterion 2 decides and criterion 3 only guards
 against a rise.
 
+So far (January 1, 2027): ten compactions in three sessions, median 321,000 tokens, so criterion 1 is on
+course. The replay puts 350k 2 points below 260k, short of criterion 2, but nearly all of it comes from
+sessions still on the old window. Too early to decide.
+
 ## Opus 5.6 works in bigger steps
 
 | Since December 12, by effort | Opus 5.5 high | Opus 5.6 high | Opus 5.6 medium |
@@ -262,8 +266,11 @@ compaction). The user settings now:
 - register the reverse-engineering server in its own project only (3,700 tokens, 1.6%);
 - deny `ReportFindings` (0.4%) and the document, music and Chrome connectors (1.1% together).
 
-A one-word headless session on Claude Code 2.1.355 fell from 31,001 to 23,461 startup tokens (-24%). The
-effect on real cost is not measured yet: compare later periods with `baselines/2026-12-12-to-12-23.json`.
+A one-word headless session on Claude Code 2.1.355 fell from 31,001 to 23,461 startup tokens (-24%). In
+real desktop sessions the median fell from 58,679 to 52,779 (-10%; December 25 to January 1, few new
+sessions), worth at most about 2% of cost. That is too small to see in cost per request, which moves far
+more with the kind of work. The context after a compaction has not visibly shrunk: a median 112,000 tokens
+in ten compactions of sessions started after the trim.
 A claude.ai connector has a different tool prefix in the desktop app (its ID) and in the command line
 (`mcp__claude_ai_<name>`), so deny both. Denying a connector removes its tools, but its instructions may
 stay (about 465 tokens for the document connector). To undo, restore the settings backup made before it.
