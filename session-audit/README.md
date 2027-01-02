@@ -104,6 +104,9 @@ and `--redact` also drops project names, file names and paths. Its reports still
 - **Context-size ceiling:** the cache-read cost of every token beyond 100k or 150k, an upper bound
   on what compacting earlier could save (it ignores the summaries and rebuilds that would add).
 - **Repeated read:** the same file and range read again with no edit or compaction between.
+- **Read again after a compaction:** lines of 30 characters or more in Bash, PowerShell, Read or Grep
+  output that the same session was last shown before a compaction, without line-number prefixes. Only
+  a hash of each line is kept. An upper bound on the waste: some of it is checking an edited file.
 - **What-if:** the context grows by the same tokens as in reality. Once it passes the window minus
   33k (where Claude Code compacts), it resets to the median real post-compaction prompt. That reset
   costs a compaction call plus a cache write. Real automatic compactions are taken out and refunded,

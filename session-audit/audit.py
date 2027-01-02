@@ -211,6 +211,7 @@ class Thread:
     connector_names: dict[str, str] = field(default_factory=dict)  # connector ID -> the name it gives itself
     kept_skills: list[tuple[int, str, int]] = field(default_factory=list)  # (next request index, skill, chars) after a compaction
     file_reads: list[tuple[int, str, int]] = field(default_factory=list)  # (next request index, file name, chars)
+    reread: list[tuple[int, int]] = field(default_factory=list)  # (next request index, chars last shown before a compaction)
 
 
 # ---------------------------------------------------------------- parsing
@@ -232,6 +233,12 @@ def result_chars(block: dict) -> int:
     if isinstance(c, list):
         return sum(len(x.get("text", "")) for x in c if isinstance(x, dict) and isinstance(x.get("text"), str))
     return 0
+
+
+def result_lines(block: dict) -> list[str]:
+    c = block.get("content")
+    parts = [c] if isinstance(c, str) else [x.get("text") for x in c or [] if isinstance(x, dict)]
+    return [line for p in parts if isinstance(p, str) for line in p.splitlines()]
 
 
 def norm_path(p: str) -> str:
@@ -357,6 +364,10 @@ def lines(path: Path):
         yield from fh
 
 
+LINE_PREFIX = re.compile(r"^\s*(?:\S*?:)?\d+[:\t-]")  # "12<tab>", "12:" or "path:12:" before the line itself
+REREAD_LINE_CHARS = 30  # shorter lines (braces, blank lines) repeat by chance
+
+
 def parse_thread(path: Path, kind: str, since: float | None = None, until: float | None = None,
                  copied: frozenset[str] = frozenset()) -> Thread | None:
     """Parse one transcript, keeping only events timestamped in [since, until).
@@ -375,6 +386,7 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
     starter = "not recorded"
     turn = 0
     compact_marks: dict[str, int] = {}
+    shown: dict[int, int] = {}  # hash of an output line -> compactions so far when it was last shown
     for line in lines(path):
         try:
             ev = json.loads(line)
@@ -487,6 +499,15 @@ def parse_thread(path: Path, kind: str, since: float | None = None, until: float
                     th.big_outputs.append((name, size))
                 if name in SHELL_TOOLS:
                     th.shell_output_chars[shell_program(str(inp.get("command", "")))] += size
+                if name in SHELL_TOOLS or name in ("Read", "Grep"):
+                    again, now = 0, len(th.compactions)
+                    for line_text in result_lines(c):
+                        text = LINE_PREFIX.sub("", line_text).strip()
+                        if len(text) >= REREAD_LINE_CHARS:
+                            again += len(line_text) if shown.get(hash(text), now) < now else 0
+                            shown[hash(text)] = now
+                    if again:
+                        th.reread.append((len(order), again))
                 if name == "Read" and not c.get("is_error") and inp.get("file_path"):
                     key = (norm_path(str(inp["file_path"])), inp.get("offset"), inp.get("limit"), inp.get("pages"))
                     if key in seen_reads:
@@ -936,6 +957,18 @@ SAVED = ("sessions", "requests", "cost_usd", "cost_per_request", "prompt_tokens_
          "cost_by_prompt_size", "rebuild_share_of_cost", "compactions", "compaction_pre_tokens_median", "models")
 
 
+def reread_after_compaction(threads: list[Thread]) -> dict | None:
+    """Output lines the same thread had last been shown before a compaction, so read a second time."""
+    if not any(t.compactions for t in threads):
+        return None
+    cost = sum(chars / CHARS_PER_TOKEN * prices[pos] for t in threads if t.reread for prices in [carry_prices(t)]
+               for pos, chars in t.reread if pos < len(prices))
+    chars = sum(c for t in threads for _, c in t.reread)
+    output = sum(v for t in threads for k, v in t.tool_output_chars.items() if k in SHELL_TOOLS or k in ("Read", "Grep"))
+    return {"tokens": chars // CHARS_PER_TOKEN, "share_of_output": share(chars, output),
+            "share_of_cost": share(cost, sum(r.cost for t in threads for r in t.requests))}
+
+
 def compare(now: dict, before: dict) -> list[dict]:
     """The COMPARED figures of two reports side by side; `change` is relative, or in points for shares."""
     def figures(row: dict) -> dict:
@@ -1059,6 +1092,7 @@ def summarize(threads: list[Thread], show_paths: bool, top: int) -> dict:
             "compaction_pre_tokens_median": median([c["pre"] for c in comp if isinstance(c.get("pre"), int)]),
             "compaction_pre_tokens_by_model": {m: median([c["pre"] for c in comp if c["model"] == m and isinstance(c.get("pre"), int)])
                                                for m in sorted({c["model"] for c in comp if c["model"]})},
+            "reread_after_compaction": reread_after_compaction(ths),
             "repeated_reads": len(rep),
             "repeated_read_tokens": sum(sz for _, sz in rep) // CHARS_PER_TOKEN,
             "tool_output_tokens_by_tool": {k: v // CHARS_PER_TOKEN for k, v in out_chars.most_common(top)},
@@ -1266,6 +1300,10 @@ def markdown(report: dict) -> str:
           f"- Repeated file reads (same range, no edit or compaction between): {a['repeated_reads']}, about "
           f"{num(a['repeated_read_tokens'])} tokens.",
           f"- Tool errors (failed/calls): {listing(a['tool_errors'], str)}."]
+    rr = a["reread_after_compaction"]
+    if rr:
+        L.append(f"- Read again after a compaction: {num(rr['tokens'])} tokens of output lines the session had already been shown, "
+                 f"{pct(rr['share_of_output'])} of shell and file output, {pct(rr['share_of_cost'])} of cost.")
     qt = a.get("quiet_scheduled_turns")
     if qt:
         L.append(f"- Scheduled turns that edited, committed, sent and delegated nothing: {qt['quiet']} of {qt['turns']}, "

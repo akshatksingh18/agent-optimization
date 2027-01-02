@@ -54,10 +54,10 @@ class Log:
                      message={"id": f"msg{self.n}", "model": model, "usage": usage, "content": [block]}, **extra)
         return self
 
-    def result(self, minute, tool_index, chars, error=False):
+    def result(self, minute, tool_index, chars, error=False, text=None):
         return self.add(type="user", timestamp=ts(minute), message={"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": f"tu{self.n}-{tool_index}", "is_error": error,
-             "content": SECRET + "x" * max(0, chars - len(SECRET))}]})
+             "content": text if text is not None else SECRET + "x" * max(0, chars - len(SECRET))}]})
 
     def compact(self, minute, pre=200_000, post=30_000, trigger="manual"):
         return self.add(type="system", subtype="compact_boundary", timestamp=ts(minute),
@@ -583,6 +583,21 @@ class ScopeTests(Base):
             self.assertTrue(audit.acts("Bash", {"command": command}), command)
         for command in ("git log --oneline", "ls 2>/dev/null", "python x.py 2>&1 | tail -3", "grep -n commit a.md", "gh run list", "cat a >/dev/null"):
             self.assertFalse(audit.acts("Bash", {"command": command}), command)
+
+    def test_read_again_after_compaction(self):
+        sh, line, other = [("Bash", {"command": "cat a"})], "a" * 4_000, "b" * 40
+        log = Log().request(0, w1h=50_000, tools=sh).result(0, 0, 0, text=f"{line}\n}}")
+        log.request(1, read=50_000, tools=sh).result(1, 0, 0, text=line)  # same context: not counted
+        log.request(2, read=50_000, w1h=100)
+        log.compact(3).request(4, w1h=30_000, tools=sh)
+        log.result(4, 0, 0, text=f"src/a.py:12:{line}\n{other}\n}}")  # one line again, with grep's prefix
+        log.request(5, read=30_000, tools=sh).result(5, 0, 0, text=line)  # already back in context
+        log.request(6, read=30_000)
+        log.write(self.root)
+        r = self.report()["ALL"]["reread_after_compaction"]
+        self.assertEqual(r["tokens"], (12 + 4_000) // 4)
+        self.assertAlmostEqual(r["share_of_output"], 4_012 / (4_001 + 4_000 + 4_053 + 4_000), places=3)
+        self.assertGreater(r["share_of_cost"], 0)
 
     def test_after_compaction(self):
         Log().request(0, w1h=50_000).compact(1).request(2, read=20_000, w1h=30_000).write(self.root)

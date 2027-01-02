@@ -175,7 +175,7 @@ Otherwise remove the entry. The startup trim and the short-code rule (`ponytail-
 same day, also lower cost per tool call a little, so criterion 2 decides and criterion 3 only guards
 against a rise.
 
-So far (January 1, 2027): ten compactions in three sessions, median 321,000 tokens, so criterion 1 is on
+So far (January 2, 2027): 22 compactions in five sessions, median 324,000 tokens, so criterion 1 is on
 course. The replay puts 350k 2 points below 260k, short of criterion 2, but nearly all of it comes from
 sessions still on the old window. Too early to decide.
 
@@ -286,6 +286,18 @@ Used skills cost 1.2% of cost this way: each keeps up to about 5,000 tokens for 
 One large bundled reference guide is 0.7% on its own, all from two long sessions that
 opened it once. Continuing in a new session drops it. Next candidate: list that
 guide by name only, so that it opens on request rather than whenever its topic comes up.
+
+### What gets read again
+
+A third of the shell and file output since December 25 (33%, 2.3M tokens) is lines the same session had
+already been shown before a compaction; from December 12 to 23 it was 29%. Writing and carrying those
+lines costs 4% of everything, against 12% for all shell output. That is an upper bound on the waste,
+because part of it is checking a file that changed since. The auditor's "Read again after a compaction"
+line tracks it.
+
+After the 350k trial, which should lower it by itself, the thing to try is asking compaction summaries
+to keep the file paths and line ranges still in use, so that a session goes back to those lines and not
+to whole files. Changing that now would blur the trial.
 
 ## Later candidate: compact idle sessions from 100k
 
